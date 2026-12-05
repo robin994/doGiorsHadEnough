@@ -32,6 +32,7 @@ class Huhu(domain: String, private val countries: Map<String, Boolean>, language
     override val hasMainPage = true
     override val hasDownloadSupport = false
     override val vpnStatus = VPNStatus.MightBeNeeded
+    private var channels = emptyList<Channel>()
 
     private suspend fun getChannels(): List<Channel> {
         val enabledCountries = countries.filter { it.value }.keys.toList()
@@ -40,8 +41,6 @@ class Huhu(domain: String, private val countries: Map<String, Boolean>, language
     }
 
     companion object {
-        var channels = emptyList<Channel>()
-
         @Suppress("ConstPropertyName")
         const val posterUrl =
             "https://raw.githubusercontent.com/doGior/doGiorsHadEnough/master/Huhu/tv.png"

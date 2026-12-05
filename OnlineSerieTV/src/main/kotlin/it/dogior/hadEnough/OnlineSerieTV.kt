@@ -5,7 +5,7 @@ import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
-import com.lagradost.cloudstream3.LoadResponse.Companion.addRating
+import com.lagradost.cloudstream3.LoadResponse.Companion.addScore
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageRequest
@@ -15,6 +15,7 @@ import com.lagradost.cloudstream3.addPoster
 import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mainPageOf
+import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
@@ -27,6 +28,7 @@ import it.dogior.hadEnough.extractors.StreamTapeExtractor
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.SocketTimeoutException
+import java.net.URLEncoder
 
 class OnlineSerieTV : MainAPI() {
     override var mainUrl = "https://onlineserietv.com"
@@ -90,7 +92,7 @@ class OnlineSerieTV : MainAPI() {
     private suspend fun getItems(section: String, page: Document): List<SearchResponse> {
         val searchResponses = when (section) {
             "Film: Ultimi aggiunti", "Serie TV: Ultime aggiunte" -> {
-                val itemGrid = page.selectFirst(".wp-block-uagb-post-grid")!!
+                val itemGrid = page.selectFirst(".wp-block-uagb-post-grid") ?: return emptyList()
                 val items = itemGrid.select(".uagb-post__inner-wrap")
                 items.map {
                     val itemTag = it.select(".uagb-post__title > a")
@@ -105,7 +107,7 @@ class OnlineSerieTV : MainAPI() {
             }
 
             "Top 10 Film", "Top 10 Serie TV" -> {
-                val sidebar = page.selectFirst(".sidebar_right")!!
+                val sidebar = page.selectFirst(".sidebar_right") ?: return emptyList()
                 val bothTop10 = sidebar.select(".links")
                 val currentTop10 = if (section == "Top 10 Film") {
                     bothTop10.last()
@@ -151,7 +153,7 @@ class OnlineSerieTV : MainAPI() {
             "Serie TV: Guerra e Politica",
             "Serie TV: Documentario",
             "Serie TV: Animazione" -> {
-                val itemGrid = page.selectFirst("#box_movies")!!
+                val itemGrid = page.selectFirst("#box_movies") ?: return emptyList()
                 val items = itemGrid.select(".movie")
                 items.map {
                     it.toSearchResponse()
@@ -178,9 +180,9 @@ class OnlineSerieTV : MainAPI() {
 
     // this function gets called when you search for something
     override suspend fun search(query: String): List<SearchResponse> {
-        val response = app.get("$mainUrl/?s=$query")
+        val response = app.get("$mainUrl/?s=${URLEncoder.encode(query, "UTF-8")}")
         val page = response.document
-        val itemGrid = page.selectFirst("#box_movies")!!
+        val itemGrid = page.selectFirst("#box_movies") ?: return emptyList()
         val items = itemGrid.select(".movie")
         val searchResponses = items.map {
             it.toSearchResponse()
@@ -188,9 +190,9 @@ class OnlineSerieTV : MainAPI() {
         return searchResponses
     }
 
-    override suspend fun load(url: String): LoadResponse {
+    override suspend fun load(url: String): LoadResponse? {
         val response = app.get(url).document
-        val dati = response.selectFirst(".headingder")!!
+        val dati = response.selectFirst(".headingder") ?: return null
         val poster = dati.select(".imgs > img").attr("src").replace(Regex("""-\d+x\d+"""), "")
         val title = dati.select(".dataplus > div:nth-child(1) > h1").text().trim()
             .replace(Regex("""\d{4}$"""), "")
@@ -206,7 +208,7 @@ class OnlineSerieTV : MainAPI() {
             val plot = response.select(".post > p:nth-child(16)").text().trim()
             newMovieLoadResponse(title, url, TvType.Movie, streamUrl) {
                 addPoster(poster)
-                addRating(rating)
+                addScore(rating)
                 this.duration = duration.toIntOrNull()
                 this.year = year.toIntOrNull()
                 this.tags = genres.split(",")
@@ -217,7 +219,7 @@ class OnlineSerieTV : MainAPI() {
             val plot = response.select(".post > p:nth-child(17)").text().trim()
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
                 addPoster(poster)
-                addRating(rating)
+                addScore(rating)
                 this.year = year.toIntOrNull()
                 this.tags = genres.split(",")
                 this.plot = plot
@@ -226,7 +228,7 @@ class OnlineSerieTV : MainAPI() {
     }
 
     private fun getEpisodes(page: Document): List<Episode> {
-        val table = page.selectFirst("#hostlinks > table:nth-child(1)")!!
+        val table = page.selectFirst("#hostlinks > table:nth-child(1)") ?: return emptyList()
         var season: Int? = 1
         val rows = table.select("tr")
         val episodes: List<Episode> = rows.mapNotNull {
@@ -235,12 +237,12 @@ class OnlineSerieTV : MainAPI() {
             } else if (it.childrenSize() == 1) {
                 val seasonText =
                     it.select("td:nth-child(1)").text().substringBefore("- Episodi disponibi")
-                season = Regex("""\d+""").find(seasonText)?.value?.toInt()
+                season = Regex("""\d+""").find(seasonText)?.value?.toIntOrNull()
                 null
             } else {
                 val title = it.select("td:nth-child(1)").text()
                 val links = it.select("a").map { a -> "\"${a.attr("href")}\"" }
-                Episode("$links").apply {
+                newEpisode("$links") {
 //                    name = title
                     this.season = season
                     this.episode = title.substringAfter("x").substringBefore(" ").toIntOrNull()

@@ -14,6 +14,8 @@ Per le altre versioni e per CloudStream originale, usa il [manifest del fork](ht
 </p>
 
 ### Plugin
+CB01, Huhu, OnlineSerieTV e Torrentio sono nuovamente inclusi nella build del fork. Lo stato di disponibilita' dei provider rimane distinto dall'esito della compilazione: i servizi non verificati o non disponibili conservano lo stato Down.
+
 Questi sono i plugin disponibili al momento
 | **Nome**           | **Sito**                                               |            **Categorie**            | **Lingua** | **Funzionante** | **Note**                                                                                                                                                                                                  |
 |--------------------|--------------------------------------------------------|:-----------------------------------:|:----------:|:---------------:|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|  

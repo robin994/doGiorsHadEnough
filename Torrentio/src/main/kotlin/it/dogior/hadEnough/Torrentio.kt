@@ -33,6 +33,7 @@ import com.lagradost.cloudstream3.utils.Qualities
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.net.URLEncoder
 
 
 class Torrentio : TmdbProvider() {
@@ -94,7 +95,7 @@ class Torrentio : TmdbProvider() {
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
         val response = app.get(
-            "$tmdbAPI/search/multi?language=it-IT&query=$query&page=$page&include_adult=true",
+            "$tmdbAPI/search/multi?language=it-IT&query=${URLEncoder.encode(query, "UTF-8")}&page=$page&include_adult=true",
             headers = authHeaders
         ).parsedSafe<Results>()
         val results = response?.results?.mapNotNull { media ->

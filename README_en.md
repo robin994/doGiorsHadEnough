@@ -13,6 +13,8 @@ For other versions and the original CloudStream, enter the [fork manifest URL](h
 
 ### Plugins
 
+CB01, Huhu, OnlineSerieTV and Torrentio are included in the fork build again. Build success is not a guarantee of service availability: unverified or unavailable providers retain Down status.
+
 These are the plugins available at the moment:
 
 | **Name**           | **Website**                                            |                   **Categories**                   | **Language** | **Working** | **Notes**                                                                                                        |

@@ -50,7 +50,7 @@ class HuhuPlugin : Plugin() {
         val savedContries = let {
             val c = sharedPref.getString("countries", "")
             if (!c.isNullOrEmpty()) {
-                parseJson<Map<String, Boolean>>(c)
+                runCatching { parseJson<Map<String, Boolean>>(c) }.getOrNull()
             } else {
                 null
             }

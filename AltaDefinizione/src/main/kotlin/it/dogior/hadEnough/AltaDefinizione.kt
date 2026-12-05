@@ -60,7 +60,7 @@ class AltaDefinizione : MainAPI() {
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val url = "${request.data}page/$page/"
+        val url = if (page == 1) request.data else "${request.data.trimEnd('/')}/page/$page/"
         val doc = app.get(url).document
         val items = doc.select("#dle-content > div > div.movie").mapNotNull {
             it.toSearchResponse()
@@ -73,15 +73,17 @@ class AltaDefinizione : MainAPI() {
 
     private fun Element.toSearchResponse(): MovieSearchResponse? {
         val img = this.selectFirst("img")
-        val href = this.selectFirst("a")?.attr("href") ?: return null
-        val title = this.select("h2.movie-title > a").text().trim()
+        val href = this.selectFirst("a")?.attr("href")?.takeIf { it.isNotBlank() } ?: return null
+        val title = this.select("h2.movie-title > a").text().trim().takeIf { it.isNotBlank() }
+            ?: return null
         val poster = if (img?.attr("data-src").isNullOrEmpty()) {
             img?.attr("src")
         } else {
             img.attr("data-src")
         }
         val rating = this.selectFirst("div.imdb-rate")?.ownText()
-        return newMovieSearchResponse(title, href) {
+        val url = fixUrl(href)
+        return newMovieSearchResponse(title, url) {
             this.posterUrl = fixUrlNull(poster)
             this.score = Score.from(rating, 10)
         }
@@ -89,7 +91,7 @@ class AltaDefinizione : MainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val requestBody = FormBody.Builder()
-            .addEncoded("story", query)
+            .add("story", query)
             .addEncoded("do", "search")
             .addEncoded("subaction", "search")
             .build()
@@ -122,22 +124,21 @@ class AltaDefinizione : MainAPI() {
 
 
         val details = content.select("div.movie_entry-details")
-        val genreElements = details.toList().first { it.text().contains("Genere: ") }
-        val genres = genreElements.select("a").map { it.text() }
-        val yearElements = details.toList().first { it.text().contains("Anno: ") }
-        val year = yearElements.select("div").last()?.text()
+        val genreElements = details.firstOrNull { it.text().contains("Genere: ") }
+        val genres = genreElements?.select("a")?.map { it.text() }.orEmpty()
+        val yearElements = details.firstOrNull { it.text().contains("Anno: ") }
+        val year = yearElements?.select("div")?.last()?.text()
         return if (url.contains("/serie-tv/")) {
             val episodes = getEpisodes(doc, poster)
             newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
                 this.posterUrl = poster
                 this.plot = plot
                 this.tags = genres
-                this.url
                 this.logoUrl = logo
                 addScore(rating)
             }
         } else {
-            val mostraGuardaLink = doc.selectFirst("iframe")!!.attr("src")
+            val mostraGuardaLink = doc.selectFirst("iframe")?.attr("src").orEmpty()
             val link = if (mostraGuardaLink.contains("mostraguarda")) {
                 val mostraGuarda = app.get(mostraGuardaLink).document
                 val mirrors = mostraGuarda.select("ul._player-mirrors > li").mapNotNull {

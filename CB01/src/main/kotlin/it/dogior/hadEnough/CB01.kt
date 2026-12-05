@@ -41,6 +41,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import java.net.URLEncoder
 
 class CB01 : MainAPI() {
     override var mainUrl = "https://cb01uno.uno"
@@ -91,8 +92,9 @@ class CB01 : MainAPI() {
             post?.let { it.poster = poster }
             post
         }
-        val pagination = document.selectFirst(".pagination")?.select(".page-item")!!
-        val lastPage = pagination[pagination.size - 2].text().replace(".", "").toInt()
+        val lastPage = document.select(".pagination .page-item")
+            .mapNotNull { it.text().replace(".", "").trim().toIntOrNull() }
+            .maxOrNull() ?: page
         val hasNext = page < lastPage
 
         val searchResponses = posts.map {
@@ -120,8 +122,9 @@ class CB01 : MainAPI() {
 
     // this function gets called when you search for something
     override suspend fun search(query: String): List<SearchResponse> {
+        val encodedQuery = URLEncoder.encode(query, "UTF-8")
         val searchLinks =
-            listOf("$mainUrl/?s=$query", "$mainUrl/serietv/?s=$query")
+            listOf("$mainUrl/?s=$encodedQuery", "$mainUrl/serietv/?s=$encodedQuery")
         val results = searchLinks.amap { link ->
             val response = app.get(link)
             val document = response.document
@@ -171,7 +174,8 @@ class CB01 : MainAPI() {
         val poster =
             mainContainer.selectFirst("img.responsive-locandina")?.attr("src")
         val banner = mainContainer.selectFirst("#sequex-page-title-img")?.attr("data-img")
-        val title = mainContainer.selectFirst("h1")?.text()!!
+        val title = mainContainer.selectFirst("h1")?.text()?.takeIf { it.isNotBlank() }
+            ?: return null
 //        val actionTable = mainContainer.selectFirst("table.cbtable:nth-child(5)")
         val isMovie = !url.contains("serietv")
         val type = if (isMovie) TvType.Movie else TvType.TvSeries
@@ -184,7 +188,7 @@ class CB01 : MainAPI() {
                     ?.text()?.split('–')
             val runtime = tags?.find { it.contains("DURATA") }?.trim()
                 ?.removePrefix("DURATA")
-                ?.removeSuffix("′")?.trim()?.toInt()
+                ?.removeSuffix("′")?.trim()?.toIntOrNull()
 
             val table =
                 mainContainer.selectFirst("table.cbtable > tbody:nth-child(1) > tr:nth-child(1) > td:nth-child(1)")
@@ -197,7 +201,7 @@ class CB01 : MainAPI() {
             }
 //            Log.d("CB01", "Links: $links")
             val data = links?.let {
-                it.subList(links.size - 2, it.size)
+                it.takeLast(2)
             }?.toJson() ?: "null"
 
             newMovieLoadResponse(fixTitle(title, true), url, type, data) {

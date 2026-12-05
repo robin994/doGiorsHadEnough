@@ -1,7 +1,7 @@
 import org.jetbrains.kotlin.konan.properties.Properties
 
 // use an integer for version numbers
-version = 4
+version = 5
 
 
 cloudstream {
@@ -21,7 +21,7 @@ cloudstream {
 
     tvTypes = listOf("Movie", "TvSeries", "Torrent", "Documentary")
 
-    requiresResources = true
+    requiresResources = false
     language = "it"
 
     iconUrl = "https://torrentio.strem.fun/images/logo_v1.png"
@@ -30,7 +30,6 @@ cloudstream {
 android {
     buildFeatures {
         buildConfig = true
-        viewBinding = true
     }
     defaultConfig {
         val properties = Properties()

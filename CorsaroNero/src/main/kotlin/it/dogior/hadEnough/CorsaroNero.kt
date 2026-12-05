@@ -29,6 +29,7 @@ import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.LoadResponse.Companion.addScore
 import com.lagradost.cloudstream3.SearchResponseList
 import com.lagradost.cloudstream3.newSearchResponseList
+import java.net.URLEncoder
 
 
 class CorsaroNero : TmdbProvider() {
@@ -78,7 +79,7 @@ class CorsaroNero : TmdbProvider() {
 
     override suspend fun search(query: String, page: Int): SearchResponseList {
         val response = app.get(
-            "$tmdbAPI/search/movie?language=it-IT&query=$query&page=$page&include_adult=true",
+            "$tmdbAPI/search/movie?language=it-IT&query=${URLEncoder.encode(query, "UTF-8")}&page=$page&include_adult=true",
             headers = authHeaders
         ).parsedSafe<Results>()
         val results = response?.results?.mapNotNull { media ->
