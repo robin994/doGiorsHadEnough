@@ -1,13 +1,14 @@
 # [doGior](https://github.com/doGior)'s Had Enough
 
-[Read in english](https://github.com/doGior/doGiorsHadEnough/blob/master/README_en.md) <br><br>
+[Read in english](README_en.md) <br><br>
 Ciao sono doGior e sono stanco di cercare plugin per [Cloudstream](https://github.com/recloudstream/cloudstream) che finiscono per non funzionare
 ed essere abbandonati, quindi ho deciso di creare una mia repository.
 
 ## Installazione
 
-Clicca sulla pizza per installare la repo oppure vai in *Impostazioni* -> *Estensioni* -> *Aggiungi
-repository* e nel campo URL scrivi **doGior**
+Questo fork e' mantenuto da robin994. In CloudStream Next, usa *Impostazioni* -> *Estensioni* -> *Aggiungi
+repository* e inserisci **robin994** (nelle versioni che includono l'alias nativo).
+Per le altre versioni e per CloudStream originale, usa il [manifest del fork](https://raw.githubusercontent.com/robin994/doGiorsHadEnough/builds/repo.json) come URL.
 <p align="center">
   <img alt="alt_text" width="200px" src="pizza.png"/>
 </p>

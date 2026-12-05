@@ -5,8 +5,8 @@ abandoned, so I decided to create my own repository.
 
 ## Install
 
-Either click on the pizza to install or go to *Settings* -> *Extensions* -> *Add repository* and in
-the URL field type **doGior**
+This fork is maintained by robin994. In CloudStream Next, go to *Settings* -> *Extensions* -> *Add repository* and enter **robin994** (in versions supporting the built-in alias).
+For other versions and the original CloudStream, enter the [fork manifest URL](https://raw.githubusercontent.com/robin994/doGiorsHadEnough/builds/repo.json) instead.
 <p align="center">
   <img alt="alt_text" width="200px" src="pizza.png"/>
 </p>
