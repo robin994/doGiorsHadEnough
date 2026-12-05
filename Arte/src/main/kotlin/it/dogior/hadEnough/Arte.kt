@@ -18,11 +18,11 @@ import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
-import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.json.JSONObject
 import org.jsoup.nodes.Document
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -55,14 +55,13 @@ class Arte(language: String) : MainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val url = "https://api.arte.tv/api/emac/v4/$lang/web/pages/SEARCH/?page=1&query=$query"
+        val encodedQuery = URLEncoder.encode(query, "UTF-8")
+        val url = "https://api.arte.tv/api/emac/v4/$lang/web/pages/SEARCH/?page=1&query=$encodedQuery"
         val response = app.get(url).body.string()
         val data = parseJson<Page>(response)
-        val searchResponses = data.zones.first().content.data.mapNotNull {
-            it.toSearchResponse(false)
-        }
-
-        return searchResponses
+        return data.zones.flatMap { zone ->
+            zone.content.data.mapNotNull { it.toSearchResponse(false) }
+        }.distinctBy { it.url }
     }
 
     override suspend fun load(url: String): LoadResponse {
@@ -107,10 +106,7 @@ class Arte(language: String) : MainAPI() {
         }?.data()
         if (script != null) {// Collections with subcollections
             val matches = Regex("collection_subcollection_RC-[0-9]+_(RC-[0-9]+)").findAll(script)
-            val ids = matches.map {
-                it.groupValues.toList().last().toJson()
-            }
-//            Log.d("ARTE", ids.toJson())
+            val ids = matches.map { it.groupValues[1] }.distinct()
             var season = 0
             for (subCollectionID in ids) {
                 season++
@@ -147,7 +143,7 @@ class Arte(language: String) : MainAPI() {
     private fun convertToUnixTimestamp(isoTimestamp: String): Long? {
         return try {
             val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault())
-            sdf.timeZone = TimeZone.getDefault()
+            sdf.timeZone = TimeZone.getTimeZone("UTC")
 
             val date = sdf.parse(isoTimestamp)
 

@@ -51,13 +51,7 @@ class TV(
             val data = getTVChannels(it)
             val sectionTitle =
                 it.substringAfter("playlist_", "").replace(".m3u8", "").trim().capitalize()
-            val show = data.map { showData ->
-                sharedPref?.edit()?.apply {
-                    putString(showData.url, showData.toJson())
-                    apply()
-                }
-                tvChannelToSearchResponse(showData)
-            }
+            val show = toSearchResponses(data)
             HomePageList(
                 sectionTitle,
                 show,
@@ -70,10 +64,10 @@ class TV(
     override suspend fun search(query: String): List<SearchResponse> {
         val searchResponses = urlList.map { url ->
             val data = getTVChannels(url)
-            data.filter {
-                it.attributes["tvg-id"]?.contains(query) ?: false ||
-                        it.title?.lowercase()?.contains(query.lowercase()) ?: false
-            }.map { tvChannelToSearchResponse(it) }
+            toSearchResponses(data.filter {
+                it.attributes["tvg-id"]?.contains(query, ignoreCase = true) == true ||
+                    it.title?.contains(query, ignoreCase = true) == true
+            })
         }.flatten()
         return searchResponses
     }
@@ -83,12 +77,15 @@ class TV(
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val tvChannel = sharedPref?.getString(url, null)?.let { parseJson<TVChannel>(it) }
+        val tvChannel = sharedPref?.getString(url, null)?.let {
+            runCatching { parseJson<TVChannel>(it) }.getOrNull()
+        } ?: playlists.values.asSequence().filterNotNull().flatMap { it.items.asSequence() }
+            .firstOrNull { it.url == url }
             ?: throw ErrorLoadingException("Error loading channel from cache")
 
-        val streamUrl = tvChannel.url.toString()
-        val channelName = tvChannel.title ?: tvChannel.attributes["tvg-id"].toString()
-        val posterUrl = tvChannel.attributes["tvg-logo"].toString()
+        val streamUrl = tvChannel.url ?: throw ErrorLoadingException("Channel URL unavailable")
+        val channelName = tvChannel.title ?: tvChannel.attributes["tvg-id"] ?: name
+        val posterUrl = tvChannel.attributes["tvg-logo"]
 
         return newLiveStreamLoadResponse(channelName, streamUrl, url) {
             this.posterUrl = posterUrl
@@ -123,13 +120,19 @@ class TV(
         return true
     }
 
-    fun tvChannelToSearchResponse(channel: TVChannel): SearchResponse {
-        val streamUrl = channel.url.toString()
-        val channelName = channel.title ?: channel.attributes["tvg-id"].toString()
-        val posterUrl = channel.attributes["tvg-logo"].toString()
-        return newLiveSearchResponse(channelName,streamUrl,TvType.Live){
-            this.posterUrl = posterUrl
+    private fun toSearchResponses(channels: List<TVChannel>): List<SearchResponse> {
+        // Search and home must both persist channel metadata for load(url).
+        val editor = sharedPref?.edit()
+        val responses = channels.mapNotNull { channel ->
+            val streamUrl = channel.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val channelName = channel.title ?: channel.attributes["tvg-id"] ?: name
+            editor?.putString(streamUrl, channel.toJson())
+            newLiveSearchResponse(channelName, streamUrl, TvType.Live) {
+                posterUrl = channel.attributes["tvg-logo"]
+            }
         }
+        editor?.apply()
+        return responses
     }
 }
 
