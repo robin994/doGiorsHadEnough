@@ -9,6 +9,9 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.cloudstream3.utils.Qualities
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class TV(
     private val enabledPlaylists: List<String>,
@@ -23,15 +26,27 @@ class TV(
     override val hasDownloadSupport = false
     override var sequentialMainPage = true
     override val supportedTypes = setOf(TvType.Live)
-    private var playlists = mutableMapOf<String, Playlist?>()
+    private val playlists = ConcurrentHashMap<String, Playlist>()
+    private val playlistLock = Mutex()
     private val urlList = enabledPlaylists.map { "$mainUrl/$it" }
 
 
-    private suspend fun getTVChannels(url: String): List<TVChannel> {
-        if (playlists[url] == null) {
-            playlists[url] = IptvPlaylistParser().parseM3U(app.get(url).text)
+    private suspend fun getTVChannels(url: String): List<TVChannel> = playlistLock.withLock {
+        playlists.getOrPut(url) { IptvPlaylistParser().parseM3U(app.get(url).text) }.items
+    }
+
+    /** Optional, versioned metadata bridge; the regular Cloudstream API remains unchanged. */
+    fun nextLiveTvMetadata(channelUrls: List<String>): String {
+        val requested = channelUrls.take(600).toHashSet()
+        val metadata = LinkedHashMap<String, NextTvChannelMetadata>()
+        for ((_, playlist) in playlists.entries.sortedBy { it.key }) {
+            for (channel in playlist.items) {
+                val url = channel.url ?: continue
+                if (url !in requested || metadata.containsKey(url)) continue
+                metadata[url] = NextTvMetadata.channel(channel, playlist.guideUrls)
+            }
         }
-        return playlists[url]!!.items
+        return NextTvMetadataResponse(channels = metadata.values.toList()).toJson()
     }
 
     override suspend fun getMainPage(
@@ -79,7 +94,7 @@ class TV(
     override suspend fun load(url: String): LoadResponse {
         val tvChannel = sharedPref?.getString(url, null)?.let {
             runCatching { parseJson<TVChannel>(it) }.getOrNull()
-        } ?: playlists.values.asSequence().filterNotNull().flatMap { it.items.asSequence() }
+        } ?: playlists.values.asSequence().flatMap { it.items.asSequence() }
             .firstOrNull { it.url == url }
             ?: throw ErrorLoadingException("Error loading channel from cache")
 
@@ -138,6 +153,7 @@ class TV(
 
 data class Playlist(
     val items: List<TVChannel> = emptyList(),
+    val guideUrls: List<String> = emptyList(),
 )
 
 data class TVChannel(

@@ -1,6 +1,7 @@
 package it.dogior.hadEnough
 
 import java.io.InputStream
+import java.util.Locale
 
 class IptvPlaylistParser {
     /**
@@ -22,54 +23,61 @@ class IptvPlaylistParser {
     @Throws(PlaylistParserException::class)
     fun parseM3U(input: InputStream): Playlist {
         val reader = input.bufferedReader()
-
-        if (!reader.readLine().isExtendedM3u()) {
+        val header = reader.readLine()?.removePrefix("\uFEFF")?.trim().orEmpty()
+        if (!header.isExtendedM3u()) {
             throw PlaylistParserException.InvalidHeader()
         }
+        val headerAttributes = attributes(header.removePrefix(EXT_M3U))
+        val guideUrls = listOf("x-tvg-url", "url-tvg", "tvg-url")
+            .flatMap { headerAttributes[it].orEmpty().split(',') }
+            .map(String::trim).filter(String::isNotBlank).distinct()
 
         val playlistItems: MutableList<TVChannel> = mutableListOf()
-        var currentIndex = 0
+        var current: TVChannel? = null
 
         var line: String? = reader.readLine()
 
         while (line != null) {
             if (line.isNotEmpty()) {
                 if (line.startsWith(EXT_INF)) {
-                    val title = line.getTitle()
-                    val attributes = line.getAttributes()
-                    playlistItems.add(TVChannel(title, attributes))
+                    val separator = titleSeparator(line)
+                    val title = if (separator >= 0) line.substring(separator + 1).replaceQuotesAndTrim() else null
+                    val attributes = attributes(if (separator >= 0) line.substring(0, separator) else line)
+                    current = TVChannel(title, attributes)
                 } else if (line.startsWith(EXT_VLC_OPT)) {
-                    val item = playlistItems[currentIndex]
-                    val userAgent = line.getTagValue("http-user-agent")
-                    val referrer = line.getTagValue("http-referrer")
-                    val headers = if (referrer != null) {
-                        item.headers + mapOf("referrer" to referrer)
-                    } else item.headers
-                    playlistItems[currentIndex] =
-                        item.copy(userAgent = userAgent, headers = headers)
-                } else {
-                    if (!line.startsWith("#")) {
-                        val item = playlistItems[currentIndex]
-                        val url = line.getUrl()
-                        val userAgent = line.getUrlParameter("user-agent")
-                        val referrer = line.getUrlParameter("referer")
-                        val urlHeaders = if (referrer != null) {
+                    val item = current
+                    if (item != null) {
+                        val userAgent = line.getTagValue("http-user-agent")
+                        val referrer = line.getTagValue("http-referrer")
+                        val headers = if (referrer != null) {
                             item.headers + mapOf("referrer" to referrer)
                         } else item.headers
-                        playlistItems[currentIndex] =
-                            item.copy(
+                        current = item.copy(userAgent = userAgent ?: item.userAgent, headers = headers)
+                    }
+                } else {
+                    if (!line.startsWith("#")) {
+                        val item = current
+                        if (item != null) {
+                            val url = line.getUrl()
+                            val userAgent = line.getUrlParameter("user-agent")
+                            val referrer = line.getUrlParameter("referer")
+                            val urlHeaders = if (referrer != null) {
+                                item.headers + mapOf("referrer" to referrer)
+                            } else item.headers
+                            playlistItems.add(item.copy(
                                 url = url,
                                 headers = item.headers + urlHeaders,
-                                userAgent = userAgent
-                            )
-                        currentIndex++
+                                userAgent = userAgent ?: item.userAgent
+                            ))
+                            current = null
+                        }
                     }
                 }
             }
 
             line = reader.readLine()
         }
-        return Playlist(playlistItems)
+        return Playlist(playlistItems, guideUrls)
     }
 
     /**
@@ -95,8 +103,13 @@ class IptvPlaylistParser {
      * ```
      * Result: Title
      */
-    private fun String.getTitle(): String? {
-        return split(",").lastOrNull()?.replaceQuotesAndTrim()
+    private fun titleSeparator(line: String): Int {
+        var quoted = false
+        for (i in line.indices) {
+            if (line[i] == '"') quoted = !quoted
+            if (line[i] == ',' && !quoted) return i
+        }
+        return -1
     }
 
     /**
@@ -153,15 +166,11 @@ class IptvPlaylistParser {
      *)
      * ```
      */
-    private fun String.getAttributes(): Map<String, String> {
-        val extInfRegex = Regex("(#EXTINF:.?[0-9]+)", RegexOption.IGNORE_CASE)
-        val attributesString = replace(extInfRegex, "").replaceQuotesAndTrim().split(",").first()
-        return attributesString.split(Regex("\\s")).mapNotNull {
-            val pair = it.split("=")
-            if (pair.size == 2) pair.first() to pair.last()
-                .replaceQuotesAndTrim() else null
-        }.toMap()
-    }
+    private fun attributes(value: String): Map<String, String> =
+        ATTRIBUTE.findAll(value).associate { match ->
+            match.groupValues[1].lowercase(Locale.ROOT) to
+                (match.groups[2]?.value ?: match.groupValues[3]).trim()
+        }
 
     /**
      * Get value from a tag.
@@ -183,6 +192,7 @@ class IptvPlaylistParser {
         const val EXT_M3U = "#EXTM3U"
         const val EXT_INF = "#EXTINF"
         const val EXT_VLC_OPT = "#EXTVLCOPT"
+        private val ATTRIBUTE = Regex("([A-Za-z0-9_-]+)\\s*=\\s*(?:\"([^\"]*)\"|([^\\s,]+))")
     }
 
 }

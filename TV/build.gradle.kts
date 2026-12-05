@@ -1,5 +1,5 @@
 // use an integer for version numbers
-version = 4
+version = 5
 
 cloudstream {
     // All of these properties are optional, you can safely remove them
@@ -32,4 +32,5 @@ android {
 
 dependencies {
     implementation("com.google.android.material:material:1.12.0")
+    testImplementation("junit:junit:4.13.2")
 }

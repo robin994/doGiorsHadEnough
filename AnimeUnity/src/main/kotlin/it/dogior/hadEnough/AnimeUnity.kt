@@ -809,6 +809,24 @@ class AnimeUnity(
         return null
     }
 
+    /** Optional Next capability. The separate simulcast and other editions are not mapped. */
+    fun nextCanonicalAnimeEpisodes(seriesUrl: String, malId: String): Map<String, Int>? {
+        if (malId != "235") return null
+        val slug = runCatching { seriesUrl.toHttpUrl().pathSegments.getOrNull(1)?.substringAfter('-') }.getOrNull()
+        if (slug != "detective-conan") return null
+        return DetectiveConanEpisodeOrder.mapping()
+    }
+
+    private fun modernEpisodeTitle(anime: JSONObject, episode: JSONObject): String? {
+        if (!shouldUseItalianEpisodeTitles()) return null
+        val number = episode.getString("number")
+        val conan = anime.optInt("mal_id") == 235 && anime.optString("slug") == "detective-conan"
+        // The modern API used to discard all episode titles. Keep the localized
+        // provider value, then the edition-specific verified Italian title.
+        val title = episode.text("title_it")?.takeIf { it.isNotBlank() }
+        return title ?: if (conan) DetectiveConanEpisodeTitles.get(number) else null
+    }
+
     private fun buildPlayerSourceOptions(playbackData: EpisodePlaybackData): List<PlayerSourceOption> {
         val orderedSources = mutableListOf<PlayerSourceOption>()
         val seenUrls = linkedSetOf<String>()
@@ -1668,7 +1686,7 @@ class AnimeUnity(
                         it.optString("language") == language && !it.optBoolean("is_hidden")
                     } ?: return@forEach
                     val number = episode.getString("number")
-                    result[number] = EpisodeSource(number, "$animeUrl/${video.getInt("id")}")
+                    result[number] = EpisodeSource(number, "$animeUrl/${video.getInt("id")}", modernEpisodeTitle(anime, episode))
                 }
                 return result
             }
