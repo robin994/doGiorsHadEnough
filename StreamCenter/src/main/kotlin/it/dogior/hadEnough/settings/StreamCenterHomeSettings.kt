@@ -1,6 +1,7 @@
 package it.dogior.hadEnough.settings
 
 import it.dogior.hadEnough.*
+import it.dogior.hadEnough.anime.source.AnimeUnityArchiveCatalog
 import it.dogior.hadEnough.catalog.StreamCenterCatalogDefinition
 import it.dogior.hadEnough.catalog.StreamCenterCatalogSection
 import it.dogior.hadEnough.catalog.StreamCenterCatalogs
@@ -49,9 +50,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import org.jsoup.Connection
 import org.jsoup.Jsoup
 import java.util.Locale
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbApiClient
 
 private const val CATALOG_ICON_SIZE_DP = 42
 
@@ -78,12 +79,16 @@ private data class HomeRowState(
     var count: Int,
 )
 
-class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
+class StreamCenterHomeSettingsFragment : StreamCenterSectionEditingFragment() {
+    private companion object {
+        const val MULTI_PICKER_FULL_LIST_LIMIT = 60
+        val ORDER_ONLY_SECTIONS = setOf("tv_catch_up")
+    }
+
     override val screenTitle: String = "Home"
 
     override val screenIcon: String = "🏠"
 
-    override val screenAccent: String = COLOR_HOME
 
     override fun screenAction(): SettingsScreenAction = SettingsScreenAction(
         label = "Ripristina",
@@ -96,7 +101,6 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
     private var expandedCategoryKey: String? = null
     private var pendingCategoryExpansionKey: String? = null
     private var pendingCategoryFocusKey: String? = null
-    private var categoryTransitionRunning = false
     private var rowsContainer: LinearLayout? = null
     private var stremioCatalogInstallRunning = false
     private val IPTV_LANGUAGE_OPTIONS: List<Pair<String, String?>> = listOf(
@@ -143,14 +147,16 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         }
         content.minimumHeight = standardSubmenuMinimumHeight()
 
-        content.addView(settingsRow(
-            title = "Ordinamento libero",
-            summary = "Ordina liberamente le sezioni e aggiungine da altri fonti.",
+        content.addView(navigationRow(
+            title = "Ordine delle sezioni",
+            summary = "Riordina le righe della Home e aggiungine da cataloghi o estensioni",
             icon = "⇅",
-            accent = COLOR_HOME,
-        ) { openScreen(StreamCenterBaseCatalogSettingsFragment(), "StreamCenterBaseCatalogSettings") }.view)
+        ) { openScreen(StreamCenterBaseCatalogSettingsFragment(), "StreamCenterBaseCatalogSettings") })
 
-        content.addView(sectionHeading("Sezioni", COLOR_HOME, topMargin = 4))
+        content.addView(sectionHeading("Caricamento"))
+        addAdaptiveCardGrid(content, loadingRows())
+
+        content.addView(sectionHeading("Categorie"))
 
         val rowsView = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
@@ -160,9 +166,6 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         content.addView(rowsView)
         renderRows()
 
-        content.addView(sectionHeading("Schede", COLOR_SCORE))
-        addAdaptiveCardGrid(content, cardContentRows())
-
         FrameLayout(requireContext()).apply {
             visibility = View.INVISIBLE
             layoutParams = LinearLayout.LayoutParams(dp(1), dp(1))
@@ -171,6 +174,86 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
 
         return scroll(content, fixedSubmenuHeight = true)
     }
+
+    private fun loadingRows(): List<View> {
+        val waitLabel = bodyText(lazyHomeWaitLabel(StreamCenterPlugin.lazyHomeWaitMs(sharedPref)), 12)
+        val waitRow = settingsRow(
+            title = "Attesa iniziale",
+            summaryView = waitLabel,
+            icon = "⏱️",
+            accent = COLOR_ACCENT,
+            trailingViews = listOf(chevron(COLOR_ACCENT)),
+            fixedHeight = true,
+            onReset = {
+                sharedPref?.edit { remove(StreamCenterPlugin.PREF_LAZY_HOME_WAIT_MS) }
+                waitLabel.text = lazyHomeWaitLabel(StreamCenterPlugin.lazyHomeWaitMs(sharedPref))
+            },
+        ) {
+            showSettingsChoiceDialog(
+                title = "Attesa iniziale",
+                options = StreamCenterPlugin.LAZY_HOME_WAIT_OPTIONS_MS.map {
+                    SettingsChoiceOption(lazyHomeWaitLabel(it), it, "⏱️")
+                },
+                selectedValue = StreamCenterPlugin.lazyHomeWaitMs(sharedPref),
+                defaultValue = StreamCenterPlugin.LAZY_HOME_DEFAULT_WAIT_MS,
+                accent = COLOR_ACCENT,
+                closeLabel = "Chiudi",
+            ) { selected ->
+                sharedPref?.edit { putInt(StreamCenterPlugin.PREF_LAZY_HOME_WAIT_MS, selected.value) }
+                waitLabel.text = selected.label
+            }
+        }.view
+        val parallelLabel = bodyText(lazyHomeParallelLabel(StreamCenterPlugin.lazyHomeParallelSections(sharedPref)), 12)
+        val parallelRow = settingsRow(
+            title = "Sezioni insieme",
+            summaryView = parallelLabel,
+            icon = "🔀",
+            accent = COLOR_ACCENT,
+            trailingViews = listOf(chevron(COLOR_ACCENT)),
+            fixedHeight = true,
+            onReset = {
+                sharedPref?.edit { remove(StreamCenterPlugin.PREF_LAZY_HOME_PARALLEL_SECTIONS) }
+                parallelLabel.text = lazyHomeParallelLabel(StreamCenterPlugin.lazyHomeParallelSections(sharedPref))
+            },
+        ) {
+            showSettingsChoiceDialog(
+                title = "Sezioni insieme",
+                options = StreamCenterPlugin.LAZY_HOME_PARALLEL_OPTIONS.map {
+                    SettingsChoiceOption(lazyHomeParallelLabel(it), it, it.toString())
+                },
+                selectedValue = StreamCenterPlugin.lazyHomeParallelSections(sharedPref),
+                defaultValue = StreamCenterPlugin.LAZY_HOME_DEFAULT_PARALLEL_SECTIONS,
+                accent = COLOR_ACCENT,
+                closeLabel = "Chiudi",
+            ) { selected ->
+                sharedPref?.edit { putInt(StreamCenterPlugin.PREF_LAZY_HOME_PARALLEL_SECTIONS, selected.value) }
+                parallelLabel.text = selected.label
+            }
+        }.view
+        val dependentRows = listOf(waitRow, parallelRow)
+        val lazyRow = switchRow(
+            title = "Home progressiva",
+            summary = "Apre subito la Home e riempie le righe man mano",
+            checked = StreamCenterPlugin.isLazyHomeEnabled(sharedPref),
+            defaultChecked = StreamCenterPlugin.isLazyHomeEnabled(null),
+            accent = COLOR_ACCENT,
+            icon = "⚡",
+            fixedHeight = true,
+        ) { enabled ->
+            sharedPref?.edit { putBoolean(StreamCenterPlugin.PREF_LAZY_HOME, enabled) }
+            dependentRows.forEach { animateRowEnabledAppearance(it, enabled) }
+        }
+        if (!StreamCenterPlugin.isLazyHomeEnabled(sharedPref)) dependentRows.forEach { it.alpha = settingsRowDisabledAlpha }
+        return listOf(lazyRow) + dependentRows
+    }
+
+    private fun lazyHomeWaitLabel(waitMs: Int): String = when (waitMs) {
+        500 -> "Mezzo secondo"
+        1_000 -> "1 secondo"
+        else -> "${waitMs / 1_000} secondi"
+    }
+
+    private fun lazyHomeParallelLabel(count: Int): String = "$count alla volta"
 
     private fun loadRows() {
         rows.clear()
@@ -192,76 +275,99 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             }
     }
 
+    override fun onSectionsEdited() {
+        loadRows()
+        renderRows()
+    }
+
+    private fun visibleCategoryRows(categoryKey: String): List<IndexedValue<HomeRowState>> =
+        rows.withIndex().filter {
+            StreamCenterPlugin.homeSectionCategoryKey(it.value.section) == categoryKey &&
+                it.value.section.key !in ORDER_ONLY_SECTIONS
+        }
+
     private fun renderRows() {
         val container = rowsContainer ?: return
         container.removeAllViews()
-        StreamCenterPlugin.homeCategories.forEachIndexed { categoryIndex, categoryKey ->
-            val categoryRows = rows.withIndex().filter {
-                StreamCenterPlugin.homeSectionCategoryKey(it.value.section) == categoryKey
-            }
-            if (
-                categoryRows.isEmpty() &&
-                categoryKey !in setOf("live", "tracking", StreamCenterCatalogs.CATEGORY_KEY)
-            ) return@forEachIndexed
-            val accent = categoryAccent(categoryKey)
-            val enabled = categoryEnabled[categoryKey] ?: true
-            val categoryContainer = categoryContainer(
-                accent = accent,
-                fillColor = if (enabled) COLOR_CARD_ALT else "#151920",
-                strokeColor = if (enabled) tint(accent, "88") else COLOR_STROKE,
-                topMargin = if (categoryIndex == 0) 0 else 10,
-            ).apply {
-                tag = "home-category-container:$categoryKey"
-            }
-            categoryContainer.addView(categoryHeader(categoryKey, categoryContainer))
-            if (expandedCategoryKey == categoryKey) {
-                val expandedContent = LinearLayout(requireContext()).apply {
-                    tag = "home-category-content:$categoryKey"
-                    orientation = LinearLayout.VERTICAL
-                    alpha = if (enabled) 1f else settingsRowDisabledAlpha
-                }
-                if (categoryKey == "live" && categoryRows.isEmpty()) {
-                    expandedContent.addView(tvEmptyState())
-                }
-                if (categoryKey == "tracking" && categoryRows.isEmpty()) {
-                    expandedContent.addView(trackingEmptyState())
-                }
-                if (categoryKey == StreamCenterCatalogs.CATEGORY_KEY) {
-                    expandedContent.addView(catalogsContent())
-                }
-                addAdaptiveCardGrid(
-                    expandedContent,
-                    categoryRows.map { homeRow(it.index, it.value) },
-                )
-                if (categoryKey == "live") {
-                    expandedContent.addView(tvCategoryFooter())
-                }
-                if (categoryKey == "anime") {
-                    expandedContent.addView(animeCategoryFooter())
-                }
-                if (categoryKey == "tv") {
-                    expandedContent.addView(tvSeriesCategoryFooter())
-                }
-                if (categoryKey == "movie") {
-                    expandedContent.addView(movieCategoryFooter())
-                }
-                if (categoryKey == "tracking") {
-                    expandedContent.addView(trackingCategoryFooter())
-                }
-                if (categoryKey == StreamCenterCatalogs.CATEGORY_KEY) {
-                    expandedContent.addView(catalogsCategoryFooter())
-                }
-                categoryContainer.addView(expandedContent)
-                if (pendingCategoryExpansionKey == categoryKey) {
-                    animateCategoryExpansion(
-                        expandedContent,
-                        targetAlpha = if (enabled) 1f else settingsRowDisabledAlpha,
-                    )
-                }
-            }
-            container.addView(categoryContainer)
+        StreamCenterPlugin.homeCategories.forEach { categoryKey ->
+            buildCategory(categoryKey, firstInList = container.childCount == 0)?.let(container::addView)
         }
         restorePendingCategoryFocus(container)
+    }
+
+    private fun rerenderCategory(categoryKey: String) {
+        val container = rowsContainer ?: return
+        val current = container.findViewWithTag<View>("home-category-container:$categoryKey")
+        if (current == null) {
+            renderRows()
+            return
+        }
+        val index = container.indexOfChild(current)
+        container.removeViewAt(index)
+        buildCategory(categoryKey, firstInList = index == 0)?.let { container.addView(it, index) }
+    }
+
+    private fun buildCategory(categoryKey: String, firstInList: Boolean): View? {
+        val categoryRows = visibleCategoryRows(categoryKey)
+        if (
+            categoryRows.isEmpty() &&
+            categoryKey !in setOf("live", "tracking", StreamCenterCatalogs.CATEGORY_KEY)
+        ) return null
+        val accent = categoryAccent(categoryKey)
+        val enabled = categoryEnabled[categoryKey] ?: true
+        val categoryContainer = categoryContainer(
+            accent = accent,
+            fillColor = if (enabled) COLOR_GROUP else COLOR_CARD_DISABLED,
+            topMargin = if (firstInList) 0 else 10,
+        ).apply {
+            tag = "home-category-container:$categoryKey"
+        }
+        categoryContainer.addView(categoryHeader(categoryKey, categoryContainer))
+        if (expandedCategoryKey == categoryKey) {
+            val expandedContent = groupColumn().apply {
+                tag = "home-category-content:$categoryKey"
+                alpha = if (enabled) 1f else settingsRowDisabledAlpha
+            }
+            if (categoryKey == "live" && categoryRows.isEmpty()) {
+                expandedContent.addView(tvEmptyState())
+            }
+            if (categoryKey == "tracking" && categoryRows.isEmpty()) {
+                expandedContent.addView(trackingEmptyState())
+            }
+            if (categoryKey == StreamCenterCatalogs.CATEGORY_KEY) {
+                expandedContent.addView(catalogsContent())
+            }
+            addAdaptiveCardGrid(
+                expandedContent,
+                categoryRows.map { homeRow(it.index, it.value) },
+            )
+            if (categoryKey == "live") {
+                expandedContent.addView(tvCategoryFooter())
+            }
+            if (categoryKey == "anime") {
+                expandedContent.addView(animeCategoryFooter())
+            }
+            if (categoryKey == "tv") {
+                expandedContent.addView(tvSeriesCategoryFooter())
+            }
+            if (categoryKey == "movie") {
+                expandedContent.addView(movieCategoryFooter())
+            }
+            if (categoryKey == "tracking") {
+                expandedContent.addView(trackingCategoryFooter())
+            }
+            if (categoryKey == StreamCenterCatalogs.CATEGORY_KEY) {
+                expandedContent.addView(catalogsCategoryFooter())
+            }
+            categoryContainer.addView(expandedContent)
+            if (pendingCategoryExpansionKey == categoryKey) {
+                animateCategoryExpansion(
+                    expandedContent,
+                    targetAlpha = if (enabled) 1f else settingsRowDisabledAlpha,
+                )
+            }
+        }
+        return categoryContainer
     }
 
     private fun categoryHeader(categoryKey: String, categoryContainer: LinearLayout): LinearLayout {
@@ -279,7 +385,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 StreamCenterPlugin.refreshCatalogs()
             }
             playToggleFeedback(header.view, header.badge, accent, checked)
-            updateCategoryAppearance(categoryContainer, categoryKey, checked)
+            updateCategoryAppearance(categoryContainer, checked)
         }
         val expandButton = categoryExpandButton(
             expanded = expanded,
@@ -295,7 +401,6 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             icon = categoryEmoji(categoryKey),
             accent = accent,
             trailingViews = listOf(toggle, expandButton),
-            strokeColor = tint(accent, "88"),
             enabledAppearance = enabled,
         ) { expandButton.callOnClick() }
         header.view.tag = "home-category:$categoryKey"
@@ -320,30 +425,17 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
     }
 
     private fun toggleHomeCategory(categoryKey: String) {
-        if (categoryTransitionRunning) return
         rememberCategoryFocus(categoryKey)
-        val currentExpanded = expandedCategoryKey
-        if (currentExpanded != null) {
-            val expandedContent = rowsContainer
-                ?.findViewWithTag<View>("home-category-content:$currentExpanded")
-            if (expandedContent != null) {
-                categoryTransitionRunning = true
-                animateCategoryCollapse(expandedContent) {
-                    val opening = currentExpanded != categoryKey
-                    expandedCategoryKey = categoryKey.takeIf { opening }
-                    pendingCategoryExpansionKey = categoryKey.takeIf { opening }
-                    renderRows()
-                    pendingCategoryExpansionKey = null
-                    categoryTransitionRunning = false
-                }
-                return
-            }
+        val previous = expandedCategoryKey
+        val opening = previous != categoryKey
+        expandedCategoryKey = categoryKey.takeIf { opening }
+        previous?.let(::rerenderCategory)
+        if (opening) {
+            pendingCategoryExpansionKey = categoryKey
+            rerenderCategory(categoryKey)
+            pendingCategoryExpansionKey = null
         }
-        val opening = expandedCategoryKey != categoryKey
-        expandedCategoryKey = if (opening) categoryKey else null
-        pendingCategoryExpansionKey = categoryKey.takeIf { opening }
-        renderRows()
-        pendingCategoryExpansionKey = null
+        rowsContainer?.let(::restorePendingCategoryFocus)
     }
 
     private fun rememberCategoryFocus(categoryKey: String) {
@@ -369,7 +461,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 else -> "$configured Cataloghi"
             }
         }
-        val categoryRows = rows.filter { StreamCenterPlugin.homeSectionCategoryKey(it.section) == categoryKey }
+        val categoryRows = visibleCategoryRows(categoryKey).map { it.value }
         if (categoryRows.isEmpty()) return "Nessuna sezione"
         return "${categoryRows.count { it.enabled }}/${categoryRows.size} sezioni"
     }
@@ -398,328 +490,131 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
     }
 
     private fun categoryAccent(categoryKey: String): String {
-        return when (categoryKey) {
-            "anime" -> COLOR_HOME_ANIME
-            "tv" -> COLOR_HOME_TV
-            "movie" -> COLOR_HOME_MOVIE
-            "tracking" -> COLOR_HOME_TRACKING
-            "live" -> COLOR_HOME_CHANNELS
-            StreamCenterCatalogs.CATEGORY_KEY -> COLOR_CATALOGS
-            else -> COLOR_MUTED
-        }
+        val known = setOf("anime", "tv", "movie", "tracking", "live", StreamCenterCatalogs.CATEGORY_KEY)
+        return if (categoryKey in known) COLOR_ACCENT else COLOR_MUTED
     }
 
-    private fun updateCategoryAppearance(
-        categoryContainer: LinearLayout,
-        categoryKey: String,
-        enabled: Boolean,
-    ) {
-        val accent = categoryAccent(categoryKey)
+    private fun updateCategoryAppearance(categoryContainer: LinearLayout, enabled: Boolean) {
         categoryContainer.getChildAt(0)?.let { header ->
-            if (reduceMotion) {
-                header.alpha = if (enabled) 1f else 0.55f
-            } else {
-                header.animate().cancel()
-                header.animate().alpha(if (enabled) 1f else 0.55f).setDuration(220L).start()
-            }
+            animateViewAlpha(header, if (enabled) 1f else 0.55f)
         }
         for (index in 1 until categoryContainer.childCount) {
-            val view = categoryContainer.getChildAt(index)
-            val sectionKey = (view.tag as? String)
-                ?.removePrefix("home-section:")
-                ?.takeIf { view.tag == "home-section:$it" }
-            val row = sectionKey?.let { key -> rows.firstOrNull { it.section.key == key } }
-            val targetAlpha = if (enabled) 1f else settingsRowDisabledAlpha
-            if (reduceMotion) {
-                view.alpha = targetAlpha
-            } else {
-                view.animate().cancel()
-                view.animate().alpha(targetAlpha).setDuration(220L).start()
-            }
-            if (row != null) {
-                animateCardFill(
-                    view,
-                    fromColor = if (!enabled && row.enabled) COLOR_CARD else COLOR_CARD_DISABLED,
-                    toColor = if (enabled && row.enabled) COLOR_CARD else COLOR_CARD_DISABLED,
-                )
-            }
+            animateViewAlpha(categoryContainer.getChildAt(index), if (enabled) 1f else settingsRowDisabledAlpha)
         }
         animateCardFill(
             categoryContainer,
-            fromColor = if (enabled) "#151920" else COLOR_CARD_ALT,
-            toColor = if (enabled) COLOR_CARD_ALT else "#151920",
-            strokeColor = if (enabled) tint(accent, "88") else COLOR_STROKE,
+            fromColor = if (enabled) COLOR_CARD_DISABLED else COLOR_GROUP,
+            toColor = if (enabled) COLOR_GROUP else COLOR_CARD_DISABLED,
             radius = 18,
         )
     }
 
-    private fun homeRow(index: Int, row: HomeRowState): LinearLayout {
-        return LinearLayout(requireContext()).apply {
-            val rowView = this
-            val categoryKey = StreamCenterPlugin.homeSectionCategoryKey(row.section)
-            val accent = categoryAccent(categoryKey)
-            val categoryIsEnabled = categoryEnabled[categoryKey] ?: true
-            tag = "home-section:${row.section.key}"
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(11), dp(14), dp(12))
-            alpha = if (row.enabled) 1f else settingsRowDisabledAlpha
-            background = cardBackground(
-                if (row.enabled && categoryIsEnabled) COLOR_CARD else COLOR_CARD_DISABLED,
-            )
-            layoutParams = verticalParams(top = 8)
-
-            val isLiveRow = categoryKey == "live"
-            val isAnimeCalendarRow = row.section.key == "anime_calendar"
-            val isAnimeCustomRow = row.section.key.startsWith(StreamCenterPlugin.ANIME_CUSTOM_SECTION_PREFIX)
-            val isTvCustomRow = row.section.key.startsWith(StreamCenterPlugin.TV_CUSTOM_SECTION_PREFIX)
-            val isMovieCustomRow = row.section.key.startsWith(StreamCenterPlugin.MOVIE_CUSTOM_SECTION_PREFIX)
-            val isTrackingCustomRow = row.section.key.startsWith(StreamCenterPlugin.TRACKING_CUSTOM_SECTION_PREFIX)
-            val topLine = LinearLayout(requireContext()).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val channelCount = if (isLiveRow) {
-                StreamCenterPlugin.getIptvSectionChannelIds(sharedPref, row.section.key).size
-            } else {
-                0
-            }
-            val trackingConfig = if (isTrackingCustomRow) {
-                StreamCenterPlugin.getTrackingListConfig(sharedPref, row.section.key)
-            } else {
-                null
-            }
-            val sectionLabel = if (isLiveRow) {
-                if (channelCount == 0) "Sezione TV · nessun canale" else "Sezione TV · $channelCount canali"
-            } else if (isAnimeCalendarRow) {
-                "Anime: calendario"
-            } else if (trackingConfig != null) {
-                listOfNotNull(
-                    trackingConfig.service.title,
-                    trackingConfig.mediaCategory.takeUnless { it == StreamCenterTrackingMediaCategory.ALL }?.title,
-                    trackingConfig.status.title,
-                ).joinToString(" · ")
-            } else {
-                StreamCenterPlugin.getDefaultHomeSectionTitle(row.section).substringBefore(" (")
-            }
-            var persistCount: () -> Unit = {}
-            val titleInput: EditText = input(row.title).apply {
-                filters = arrayOf(InputFilter.LengthFilter(58))
-                hint = "Es. %Giorno%, %Data%, %Mese%, %Canali%, %Totale%"
-                doAfterTextChanged {
-                    row.title = it?.toString()?.trim().orEmpty()
-                    saveRows()
-                }
-            }
-            resetOnLongPress(titleInput, "Titolo della sezione") {
-                titleInput.setText(StreamCenterPlugin.getDefaultHomeSectionTitle(row.section))
-            }
-            resetOnLongPress(rowView, StreamCenterPlugin.getDefaultHomeSectionTitle(row.section)) {
-                rowView.clearFocus()
+    private fun homeRow(index: Int, row: HomeRowState): View {
+        val key = row.section.key
+        val categoryKey = StreamCenterPlugin.homeSectionCategoryKey(row.section)
+        val accent = categoryAccent(categoryKey)
+        val isLiveRow = categoryKey == "live"
+        lateinit var views: SettingsRowViews
+        val toggle = styledSwitch(
+            row.enabled,
+            accent,
+            defaultChecked = row.section.defaultEnabled,
+            resetTitle = StreamCenterPlugin.getDefaultHomeSectionTitle(row.section),
+        ) { checked ->
+            row.enabled = checked
+            saveRows()
+            rowsContainer?.findViewWithTag<TextView>("home-category-count:$categoryKey")
+                ?.text = categorySectionsLabel(categoryKey)
+            animateRowEnabledAppearance(views.view, checked)
+        }.drivenByRow()
+        val overflow = overflowButton("Altre azioni per ${row.title}") { homeRowActions(index, row) }
+        views = settingsRow(
+            title = row.title,
+            summary = homeRowSummary(row),
+            accent = accent,
+            trailingViews = listOf(toggle, overflow),
+            touchTarget = toggle,
+            enabledAppearance = row.enabled,
+            logAction = false,
+            onReset = {
                 row.enabled = row.section.defaultEnabled
                 row.title = StreamCenterPlugin.getDefaultHomeSectionTitle(row.section)
                 row.count = row.section.defaultCount
                 saveRows()
-                renderRows()
-            }
-            val sectionLabelView = titleText(sectionLabel, 12, true).apply {
-                setTextColor(Color.parseColor(if (row.enabled) accent else COLOR_MUTED))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                )
-            }
-            topLine.addView(sectionLabelView)
-            topLine.addView(View(requireContext()).apply {
-                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-            })
-            topLine.addView(styledSwitch(row.enabled, accent,
-                defaultChecked = row.section.defaultEnabled,
-                resetTitle = StreamCenterPlugin.getDefaultHomeSectionTitle(row.section),
-            ) { checked ->
-                row.enabled = checked
-                saveRows()
-                rowsContainer?.findViewWithTag<TextView>("home-category-count:$categoryKey")
-                    ?.text = categorySectionsLabel(categoryKey)
-                val categoryIsOn = categoryEnabled[categoryKey] ?: true
-                sectionLabelView.setTextColor(Color.parseColor(if (checked) accent else COLOR_MUTED))
-                animateCardFill(
-                    rowView,
-                    fromColor = if (!checked && categoryIsOn) COLOR_CARD else COLOR_CARD_DISABLED,
-                    toColor = if (checked && categoryIsOn) COLOR_CARD else COLOR_CARD_DISABLED,
-                )
-                animateRowEnabledAppearance(rowView, checked)
-            }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(8) })
-            val canMoveUp = adjacentCategoryIndex(index, -1) != null
-            val canMoveDown = adjacentCategoryIndex(index, 1) != null
-            topLine.addView(reorderIconButton(
-                "↑",
-                "Sposta la sezione in alto",
-                accent,
-                enabled = canMoveUp,
-            ) {
-                row.title = titleInput.text?.toString()?.trim().orEmpty()
-                persistCount()
-                moveRow(index, -1)
-            })
-            topLine.addView(reorderIconButton(
-                "↓",
-                "Sposta la sezione in basso",
-                accent,
-                enabled = canMoveDown,
-            ) {
-                row.title = titleInput.text?.toString()?.trim().orEmpty()
-                persistCount()
-                moveRow(index, 1)
-            })
-            addView(topLine)
+                rerenderCategory(categoryKey)
+            },
+        ) { toggle.toggle() }
+        views.view.tag = "home-section:$key"
+        if (isLiveRow) views.title.maxLines = 2
+        return views.view
+    }
 
-            val controls = LinearLayout(requireContext()).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            if (isLiveRow) {
-                fun liveButton(
-                    text: String,
-                    color: String,
-                    first: Boolean = false,
-                    onClick: () -> Unit,
-                ) = actionButton(text, color, onClick).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                        .apply { if (!first) marginStart = dp(8) }
-                }
-                controls.addView(liveButton(
-                    if (channelCount == 0) "Scegli canali" else "Canali",
-                    accent,
-                    first = true,
-                ) {
-                    row.title = titleInput.text?.toString()?.trim().orEmpty()
-                    showIptvChannelPicker(row.section.key)
-                })
-                if (channelCount > 0) {
-                    controls.addView(liveButton("Selezionati", accent) {
-                        row.title = titleInput.text?.toString()?.trim().orEmpty()
-                        showIptvSelectedChannels(row.section.key)
-                    })
-                }
-                controls.addView(deleteIconButton("Elimina la sezione TV") {
-                    confirmDeleteTvSection(row.section.key)
-                })
-            } else {
-                val countInput: EditText = input(row.count.toString(), widthDp = 70).apply {
-                    inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                    gravity = Gravity.CENTER
-                    setSelectAllOnFocus(true)
-                    contentDescription = "Numero di titoli"
-                    doAfterTextChanged { editable ->
-                        val value = editable?.toString()?.trim().orEmpty()
-                        if (value.isEmpty() || value.any { !it.isDigit() }) return@doAfterTextChanged
-                        row.count = normalizedCount(value, row.section)
-                        saveRows()
+    private fun homeRowSummary(row: HomeRowState): String {
+        val key = row.section.key
+        if (StreamCenterPlugin.homeSectionCategoryKey(row.section) == "live") {
+            val channels = StreamCenterPlugin.getIptvSectionChannelIds(sharedPref, key).size
+            return if (channels == 0) "Nessun canale scelto" else "$channels canali"
+        }
+        val titles = "${row.count} titoli"
+        val tracking = if (key.startsWith(StreamCenterPlugin.TRACKING_CUSTOM_SECTION_PREFIX)) {
+            StreamCenterPlugin.getTrackingListConfig(sharedPref, key)
+        } else {
+            null
+        } ?: return titles
+        return listOfNotNull(
+            tracking.service.title,
+            tracking.mediaCategory.takeUnless { it == StreamCenterTrackingMediaCategory.ALL }?.title,
+            tracking.status.title,
+            titles,
+        ).joinToString(", ")
+    }
+
+    private fun homeRowActions(index: Int, row: HomeRowState): List<OverflowAction> {
+        val key = row.section.key
+        val isLiveRow = StreamCenterPlugin.homeSectionCategoryKey(row.section) == "live"
+        return buildList {
+            add(OverflowAction(if (isLiveRow) "Modifica nome" else "Modifica nome e quantità") {
+                editSection(row.section, countManagedBySource = isLiveRow)
+            })
+            when {
+                isLiveRow -> {
+                    add(OverflowAction("Scegli canali") { showIptvChannelPicker(key) })
+                    if (StreamCenterPlugin.getIptvSectionChannelIds(sharedPref, key).isNotEmpty()) {
+                        add(OverflowAction("Canali selezionati") { showIptvSelectedChannels(key) })
                     }
-                    setOnFocusChangeListener { _, hasFocus ->
-                        if (!hasFocus) {
-                            row.count = normalizedCount(text?.toString(), row.section)
-                            val normalizedText = row.count.toString()
-                            if (text?.toString() != normalizedText) setText(normalizedText)
-                            saveRows()
-                        }
-                    }
-                    (layoutParams as LinearLayout.LayoutParams).marginStart = dp(8)
                 }
-                resetOnLongPress(countInput, "Numero di titoli") {
-                    countInput.error = null
-                    countInput.setText(row.section.defaultCount.toString())
-                }
-                controls.addView(countInput)
-                if (isAnimeCustomRow) {
-                    controls.addView(iconButton("\u270E", "Modifica i filtri della sezione", accent) {
-                        row.title = titleInput.text?.toString()?.trim().orEmpty()
-                        row.count = normalizedCount(countInput.text?.toString(), row.section)
-                        StreamCenterPlugin.updateAnimeCustomSection(
-                            sharedPref,
-                            row.section.key,
-                            StreamCenterPlugin.getAnimeCustomSectionFilters(sharedPref, row.section.key)
-                                ?: StreamCenterAnimeArchiveFilters(),
-                            row.count,
-                            row.title,
-                        )
-                        promptCreateAnimeSection(row.section.key)
-                    }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(8) })
-                    controls.addView(deleteIconButton("Elimina la sezione") {
-                        confirmDeleteAnimeSection(row.section.key)
-                    }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(8) })
-                }
-                if (isTvCustomRow) {
-                    controls.addView(iconButton("\u270E", "Modifica i filtri della sezione", accent) {
-                        row.title = titleInput.text?.toString()?.trim().orEmpty()
-                        row.count = normalizedCount(countInput.text?.toString(), row.section)
-                        StreamCenterPlugin.updateTvCustomSection(
-                            sharedPref,
-                            row.section.key,
-                            StreamCenterPlugin.getTvCustomSectionFilters(sharedPref, row.section.key)
-                                ?: StreamCenterTvArchiveFilters(),
-                            row.count,
-                            row.title,
-                        )
-                        promptCreateTvSeriesSection(row.section.key)
-                    }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(8) })
-                    controls.addView(deleteIconButton("Elimina la sezione") {
-                        confirmDeleteTvSeriesSection(row.section.key)
-                    }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(8) })
-                }
-                if (isMovieCustomRow) {
-                    controls.addView(iconButton("\u270E", "Modifica i filtri della sezione", accent) {
-                        row.title = titleInput.text?.toString()?.trim().orEmpty()
-                        row.count = normalizedCount(countInput.text?.toString(), row.section)
-                        StreamCenterPlugin.updateMovieCustomSection(
-                            sharedPref,
-                            row.section.key,
-                            StreamCenterPlugin.getMovieCustomSectionFilters(sharedPref, row.section.key)
-                                ?: StreamCenterMovieArchiveFilters(),
-                            row.count,
-                            row.title,
-                        )
-                        promptCreateMovieSection(row.section.key)
-                    }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(8) })
-                    controls.addView(deleteIconButton("Elimina la sezione") {
-                        confirmDeleteMovieSection(row.section.key)
-                    }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(8) })
-                }
-                if (isTrackingCustomRow) {
-                    if (trackingConfig?.service?.key == "simkl") {
-                        controls.addView(iconButton("\u270E", "Modifica il tipo di contenuto", accent) {
-                            promptTrackingMediaCategory(trackingConfig.service, trackingConfig.status) { category ->
-                                StreamCenterPlugin.updateTrackingMediaCategory(sharedPref, row.section.key, category)
+                key.startsWith(StreamCenterPlugin.ANIME_CUSTOM_SECTION_PREFIX) ->
+                    add(OverflowAction("Modifica filtri") { promptCreateAnimeSection(key) })
+                key.startsWith(StreamCenterPlugin.TV_CUSTOM_SECTION_PREFIX) ->
+                    add(OverflowAction("Modifica filtri") { promptCreateTvSeriesSection(key) })
+                key.startsWith(StreamCenterPlugin.MOVIE_CUSTOM_SECTION_PREFIX) ->
+                    add(OverflowAction("Modifica filtri") { promptCreateMovieSection(key) })
+                key.startsWith(StreamCenterPlugin.TRACKING_CUSTOM_SECTION_PREFIX) -> {
+                    val tracking = StreamCenterPlugin.getTrackingListConfig(sharedPref, key)
+                    if (tracking?.service?.key == "simkl") {
+                        add(OverflowAction("Tipo di contenuto") {
+                            promptTrackingMediaCategory(tracking.service, tracking.status) { category ->
+                                StreamCenterPlugin.updateTrackingMediaCategory(sharedPref, key, category)
                                 loadRows()
                                 renderRows()
                                 saveToast("Tipo di contenuto aggiornato")
                             }
-                        }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(8) })
+                        })
                     }
-                    controls.addView(deleteIconButton("Elimina la lista") {
-                        confirmDeleteTrackingSection(row.section.key)
-                    }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(8) })
                 }
-                persistCount = { row.count = normalizedCount(countInput.text?.toString(), row.section) }
             }
-            if (isLiveRow) {
-                addView(titleInput.apply { layoutParams = verticalParams(top = 10) })
-                addView(controls.apply { layoutParams = verticalParams(top = 10) })
-            } else {
-                val titleAndCountRow = LinearLayout(requireContext()).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = verticalParams(top = 10)
-                }
-                titleAndCountRow.addView(titleInput.apply {
-                    layoutParams = LinearLayout.LayoutParams(
-                        0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        1f,
-                    ).apply { marginEnd = dp(2) }
-                })
-                titleAndCountRow.addView(controls)
-                addView(titleAndCountRow)
+            add(OverflowAction("Sposta su", enabled = adjacentCategoryIndex(index, -1) != null) { moveRow(index, -1) })
+            add(OverflowAction("Sposta giù", enabled = adjacentCategoryIndex(index, 1) != null) { moveRow(index, 1) })
+            when {
+                isLiveRow -> add(OverflowAction("Elimina") { confirmDeleteTvSection(key) })
+                key.startsWith(StreamCenterPlugin.ANIME_CUSTOM_SECTION_PREFIX) ->
+                    add(OverflowAction("Elimina") { confirmDeleteAnimeSection(key) })
+                key.startsWith(StreamCenterPlugin.TV_CUSTOM_SECTION_PREFIX) ->
+                    add(OverflowAction("Elimina") { confirmDeleteTvSeriesSection(key) })
+                key.startsWith(StreamCenterPlugin.MOVIE_CUSTOM_SECTION_PREFIX) ->
+                    add(OverflowAction("Elimina") { confirmDeleteMovieSection(key) })
+                key.startsWith(StreamCenterPlugin.TRACKING_CUSTOM_SECTION_PREFIX) ->
+                    add(OverflowAction("Elimina") { confirmDeleteTrackingSection(key) })
             }
         }
     }
@@ -733,7 +628,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         val target = adjacentCategoryIndex(index, direction) ?: return
         rows[index] = rows[target].also { rows[target] = rows[index] }
         saveRows()
-        renderRows()
+        rerenderCategory(StreamCenterPlugin.homeSectionCategoryKey(rows[target].section))
     }
 
     private fun maxCountFor(section: StreamCenterHomeSectionDefinition): Int {
@@ -864,6 +759,19 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         }
     }
 
+    private fun filterField(accent: String, height: Int): TextView {
+        return TextView(requireContext()).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor(COLOR_TEXT))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = interactiveBackground(COLOR_INPUT_FILL, accent, 12, COLOR_STROKE)
+            layoutParams = verticalParams(top = 8).apply { this.height = height }
+            isClickable = true
+            isFocusable = true
+        }
+    }
+
     private fun ScrollView.enableTvFocusScrolling() {
         val scroll = this
         descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
@@ -921,6 +829,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         if (!StreamCenterVpnGuard.canUseInternet(sharedPref)) return
         CoroutineScope(Dispatchers.IO).launch {
             val iconUrls = STREAMING_COMMUNITY_SERVICE_OPTIONS
+                .filterNot { StreamCenterBundledLogos.covers(it.websiteUrl) }
                 .mapNotNull { service ->
                     StreamCenterSiteIcons.cached(service.websiteUrl)
                         ?: runCatching { StreamCenterSiteIcons.resolve(service.websiteUrl) }.getOrNull()
@@ -975,18 +884,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         }
     }
 
-    private fun animeGenres(): List<Pair<Int, String>> = listOf(
-        51 to "Action", 21 to "Adventure", 43 to "Avant Garde", 59 to "Boys Love",
-        37 to "Comedy", 13 to "Demons", 22 to "Drama", 5 to "Ecchi", 9 to "Fantasy",
-        44 to "Game", 58 to "Girls Love", 52 to "Gore", 56 to "Gourmet", 15 to "Harem", 4 to "Hentai",
-        30 to "Historical", 3 to "Horror", 53 to "Isekai", 45 to "Josei", 14 to "Kids",
-        57 to "Mahou Shoujo", 31 to "Martial Arts", 38 to "Mecha", 46 to "Military",
-        16 to "Music", 24 to "Mystery", 32 to "Parody", 39 to "Police", 47 to "Psychological",
-        29 to "Racing", 54 to "Reincarnation", 17 to "Romance", 25 to "Samurai", 33 to "School",
-        40 to "Sci-fi", 49 to "Seinen", 18 to "Shoujo", 34 to "Shounen", 50 to "Slice of Life",
-        19 to "Space", 27 to "Sports", 35 to "Super Power", 42 to "Supernatural", 55 to "Survival",
-        48 to "Thriller", 20 to "Vampire",
-    )
+    private fun animeGenres(): List<Pair<Int, String>> = AnimeUnityArchiveCatalog.genres
 
     private fun normalizedCustomSectionName(value: String): String {
         return value.trim().replace(Regex("\\s+"), " ")
@@ -1114,7 +1012,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                     icon = if (selected) "✓" else "+",
                     accent = accent,
                     fillColor = COLOR_CARD_ALT,
-                    strokeColor = if (selected) accent else tint(accent, "55"),
+                    strokeColor = if (selected) accent else COLOR_STROKE,
                     topMargin = if (index == 0) 0 else 8,
                 ) {
                     if (!selectedGenreIds.add(genre.first)) selectedGenreIds.remove(genre.first)
@@ -1310,15 +1208,9 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             currentValue: () -> String?,
             onSelected: (String?) -> Unit,
         ): TextView {
-            return TextView(ctx).apply {
+            return filterField(accent, filterRowHeight).apply {
                 val any = "Qualsiasi"
                 text = filterText(label, currentValue() ?: any)
-                textSize = 13f
-                setTextColor(Color.parseColor(COLOR_TEXT))
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                background = interactiveBackground(COLOR_INPUT_FILL, accent, 12, COLOR_STROKE)
-                layoutParams = verticalParams(top = 8).apply { height = filterRowHeight }
                 setOnClickListener {
                     val searchInput = input("").apply {
                         hint = "Cerca ${label.lowercase(Locale.ITALIAN)}"
@@ -1344,7 +1236,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                                     icon = filterChoiceBadge(label, option),
                                     accent = accent,
                                     fillColor = COLOR_CARD_ALT,
-                                    strokeColor = if (selected) accent else tint(accent, "55"),
+                                    strokeColor = if (selected) accent else COLOR_STROKE,
                                     topMargin = if (index == 0) 0 else 8,
                                 ) {
                                     text = filterText(label, option ?: any)
@@ -1407,7 +1299,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                                     icon = filterChoiceBadge(label, entry?.second),
                                     accent = accent,
                                     fillColor = COLOR_CARD_ALT,
-                                    strokeColor = if (selected) accent else tint(accent, "55"),
+                                    strokeColor = if (selected) accent else COLOR_STROKE,
                                     topMargin = if (index == 0) 0 else 8,
                                 ) {
                                     onSelected(entry?.first)
@@ -1439,14 +1331,8 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         fun scoreChoice(): TextView {
             val label = "Valutazione minima"
             val any = "Qualsiasi"
-            return TextView(ctx).apply {
+            return filterField(accent, filterRowHeight).apply {
                 text = filterText(label, minimumScore?.toString() ?: any)
-                textSize = 13f
-                setTextColor(Color.parseColor(COLOR_TEXT))
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                background = interactiveBackground(COLOR_INPUT_FILL, accent, 12, COLOR_STROKE)
-                layoutParams = verticalParams(top = 8).apply { height = filterRowHeight }
                 setOnClickListener {
                     lateinit var picker: AlertDialog
                     val keypad = LinearLayout(ctx).apply {
@@ -1502,14 +1388,8 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             fun selectedService(): StreamingServiceOption? = service?.let { selectedKey ->
                 services.firstOrNull { it.key == selectedKey }
             }
-            return TextView(ctx).apply {
+            return filterField(accent, filterRowHeight).apply {
                 text = filterText(label, selectedService()?.title ?: any)
-                textSize = 13f
-                setTextColor(Color.parseColor(COLOR_TEXT))
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                background = interactiveBackground(COLOR_INPUT_FILL, accent, 12, COLOR_STROKE)
-                layoutParams = verticalParams(top = 8).apply { height = filterRowHeight }
                 setOnClickListener {
                     val rows = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
                     val scroll = ScrollView(ctx).apply {
@@ -1528,10 +1408,10 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                             title = option?.title ?: any,
                             accent = accent,
                             fillColor = COLOR_CARD_ALT,
-                            strokeColor = if (selected) accent else tint(accent, "55"),
+                            strokeColor = if (selected) accent else COLOR_STROKE,
                             leadingView = option?.let {
-                                streamingServiceSiteBadge(it, accent, size = 42, marginEnd = 12)
-                            } ?: iconBadge("•", accent, size = 42, marginEnd = 12),
+                                streamingServiceSiteBadge(it, accent, size = 36, marginEnd = 12)
+                            } ?: iconBadge("•", accent, size = 36, marginEnd = 12),
                             topMargin = if (index == 0) 0 else 8,
                         ) {
                             service = option?.key
@@ -1770,6 +1650,10 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         var status: String? = existing?.status
         var type: String? = existing?.type
         var season: String? = existing?.season
+        var country: String? = existing?.country
+        var source: String? = existing?.source
+        val excludedGenreIds = linkedSetOf<Int>().apply { addAll(existing?.selectedExcludedGenreIds.orEmpty()) }
+        val selectedStudios = linkedMapOf<Int, String>().apply { putAll(existing?.studios.orEmpty()) }
         val filterRowHeight = dp(60)
         val accent = categoryAccent("anime")
 
@@ -1795,6 +1679,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             if (option == "Qualsiasi") return "•"
             return when (label) {
                 "Ordine" -> when (option) {
+                    "Più recenti" -> "N"
                     "A-Z" -> "A"
                     "Z-A" -> "Z"
                     "Popolarità" -> "P"
@@ -1829,15 +1714,9 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             interactive: Boolean = true,
             onSelected: (String?) -> Unit,
         ): TextView {
-            return TextView(ctx).apply {
+            return filterField(accent, filterRowHeight).apply {
                 val any = "Qualsiasi"
                 text = filterText(label, currentValue() ?: any)
-                textSize = 13f
-                setTextColor(Color.parseColor(COLOR_TEXT))
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                background = interactiveBackground(COLOR_INPUT_FILL, accent, 12, COLOR_STROKE)
-                layoutParams = verticalParams(top = 8).apply { height = filterRowHeight }
                 if (interactive) {
                     setOnClickListener {
                         val labels = listOf(any) + options
@@ -1895,7 +1774,12 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             filters = arrayOf(InputFilter.LengthFilter(4))
         }
-        val yearField = formInput("Anno", yearInput, "Qualsiasi")
+        val yearField = formInput("Anno (da)", yearInput, "Qualsiasi")
+        val yearToInput = input(existing?.yearTo?.toString().orEmpty()).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(InputFilter.LengthFilter(4))
+        }
+        val yearToField = formInput("Fino all'anno", yearToInput, "Come «Anno»")
 
         fun resolvedAnimeSectionName(value: String, fallbackName: String): String {
             return resolvedCustomSectionName(
@@ -1926,43 +1810,15 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 sharedPref,
                 StreamCenterPlugin.PREF_SOURCE_ANIMEUNITY,
             ).ifBlank { StreamCenterPlugin.DEFAULT_URL_ANIMEUNITY }.trimEnd('/')
-            val archiveUrl = "$baseUrl/archivio"
-            val archiveResponse = Jsoup.connect(archiveUrl)
-                .userAgent("Mozilla/5.0 (Android 14; Mobile) AppleWebKit/537.36 Chrome/131 Safari/537.36")
-                .header("Accept-Language", "it-IT,it;q=0.9")
-                .timeout(15_000)
-                .execute()
-            val csrfToken = Jsoup.parse(archiveResponse.body(), archiveUrl)
-                .selectFirst("meta[name=csrf-token]")
-                ?.attr("content")
-                ?.trim()
-                ?.takeIf(String::isNotBlank)
-                ?: error("Token di AnimeUnity non disponibile")
-            val requestBody = JSONObject().apply {
-                put("title", "")
-                put("type", false)
-                put("year", year)
-                put("order", false)
-                put("status", false)
-                put("genres", false)
-                put("season", false)
-                put("dubbed", 0)
-                put("offset", 0)
-            }.toString()
-            val response = Jsoup.connect("$archiveUrl/get-animes")
-                .method(Connection.Method.POST)
+            val query = AnimeUnityArchiveCatalog.query(StreamCenterAnimeArchiveFilters(year = year))
+            val response = Jsoup.connect("$baseUrl/api/archive?$query")
                 .userAgent("Mozilla/5.0 (Android 14; Mobile) AppleWebKit/537.36 Chrome/131 Safari/537.36")
                 .header("Accept", "application/json")
-                .header("Content-Type", "application/json;charset=UTF-8")
-                .header("X-CSRF-TOKEN", csrfToken)
                 .header("X-Requested-With", "XMLHttpRequest")
-                .header("Referer", archiveUrl)
-                .cookies(archiveResponse.cookies())
-                .requestBody(requestBody)
                 .ignoreContentType(true)
                 .timeout(15_000)
                 .execute()
-            return JSONObject(response.body()).optJSONArray("records")?.length()?.let { it > 0 } == true
+            return JSONObject(response.body()).optJSONArray("data")?.length()?.let { it > 0 } == true
         }
 
         fun validateAnimeUnityYear(rawValue: String) {
@@ -2028,24 +1884,32 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         yearInput.doAfterTextChanged { validateAnimeUnityYear(it?.toString().orEmpty()) }
         yearInput.text?.toString()?.takeIf(String::isNotBlank)?.let(::validateAnimeUnityYear)
         val genres = animeGenres()
-        fun selectedGenreValue(): String = when (selectedGenreIds.size) {
-            0 -> "Qualsiasi"
-            1 -> genres.firstOrNull { it.first in selectedGenreIds }?.second ?: "Qualsiasi"
-            else -> "${selectedGenreIds.size} generi"
-        }
-        val genreChoice = filterChoice("Genere", emptyList(), ::selectedGenreValue, interactive = false) { }
-        genreChoice.setOnClickListener {
-            val pendingGenreIds = linkedSetOf<Int>().apply { addAll(selectedGenreIds) }
+        fun selectionValue(selected: Collection<Int>, plural: String, name: (Int) -> String?): String =
+            when (selected.size) {
+                0 -> "Qualsiasi"
+                1 -> name(selected.first()) ?: "Qualsiasi"
+                else -> "${selected.size} $plural"
+            }
+        val genreName: (Int) -> String? = { id -> genres.firstOrNull { it.first == id }?.second }
+
+        fun showMultiPicker(
+            title: String,
+            options: List<Pair<Int, String>>,
+            selected: MutableSet<Int>,
+            searchHint: String,
+            onDone: () -> Unit,
+        ) {
+            val pending = linkedSetOf<Int>().apply { addAll(selected) }
             val searchInput = input("").apply {
-                hint = "Cerca genere"
+                hint = searchHint
                 layoutParams = verticalParams()
             }
-            val genreList = LinearLayout(ctx).apply {
+            val optionList = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
             }
-            val genreScroll = ScrollView(ctx).apply {
+            val optionScroll = ScrollView(ctx).apply {
                 isVerticalScrollBarEnabled = false
-                addView(genreList)
+                addView(optionList)
                 enableTvFocusScrolling()
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -2053,81 +1917,145 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 ).apply { topMargin = dp(8) }
             }
 
-            fun renderGenres(query: String = "") {
-                val shownGenres = genres.filter { it.second.contains(query, ignoreCase = true) }
-                genreList.removeAllViews()
+            fun render(query: String = "") {
+                val matching = options.filter { it.second.contains(query, ignoreCase = true) }
+                val shown = if (query.isBlank() && options.size > MULTI_PICKER_FULL_LIST_LIMIT) {
+                    matching.filter { it.first in pending } +
+                        matching.filterNot { it.first in pending }.take(MULTI_PICKER_FULL_LIST_LIMIT)
+                } else matching
+                optionList.removeAllViews()
                 val clearSelection = settingsRow(
                     title = "Qualsiasi",
-                    icon = if (pendingGenreIds.isEmpty()) "✓" else "×",
+                    icon = if (pending.isEmpty()) "✓" else "×",
                     accent = accent,
                     fillColor = COLOR_CARD_ALT,
-                    strokeColor = if (pendingGenreIds.isEmpty()) accent else tint(accent, "55"),
+                    strokeColor = if (pending.isEmpty()) accent else COLOR_STROKE,
                 ) {
-                    pendingGenreIds.clear()
-                    renderGenres(searchInput.text?.toString().orEmpty())
+                    pending.clear()
+                    render(searchInput.text?.toString().orEmpty())
                 }
-                if (pendingGenreIds.isEmpty()) clearSelection.title.setTextColor(Color.parseColor(accent))
-                genreList.addView(clearSelection.view)
-                val rowViews = mutableListOf<View>()
-                if (shownGenres.isEmpty()) {
-                    genreList.addView(bodyText("Nessun genere trovato", 13).apply {
+                if (pending.isEmpty()) clearSelection.title.setTextColor(Color.parseColor(accent))
+                optionList.addView(clearSelection.view)
+                if (shown.isEmpty()) {
+                    optionList.addView(bodyText("Nessun risultato", 13).apply {
                         setTextColor(Color.parseColor(COLOR_MUTED))
                         setPadding(dp(4), dp(14), dp(4), dp(14))
                     })
                     return
                 }
-                shownGenres.forEach { genre ->
-                    val selected = genre.first in pendingGenreIds
-                    val row = settingsRow(
-                        title = genre.second,
-                        icon = if (selected) "✓" else "+",
+                val rowViews = shown.map { option ->
+                    val isSelected = option.first in pending
+                    settingsRow(
+                        title = option.second,
+                        icon = if (isSelected) "✓" else "+",
                         accent = accent,
                         fillColor = COLOR_CARD_ALT,
-                        strokeColor = if (selected) accent else tint(accent, "55"),
+                        strokeColor = if (isSelected) accent else COLOR_STROKE,
                         topMargin = 8,
                     ) {
-                        if (!pendingGenreIds.add(genre.first)) pendingGenreIds.remove(genre.first)
-                        renderGenres(searchInput.text?.toString().orEmpty())
-                    }
-                    if (selected) row.title.setTextColor(Color.parseColor(accent))
-                    rowViews.add(row.view)
+                        if (!pending.add(option.first)) pending.remove(option.first)
+                        render(searchInput.text?.toString().orEmpty())
+                    }.also { row ->
+                        if (isSelected) row.title.setTextColor(Color.parseColor(accent))
+                    }.view
                 }
-                addAdaptiveCardGrid(genreList, rowViews)
+                addAdaptiveCardGrid(optionList, rowViews)
+                if (shown.size < matching.size) {
+                    optionList.addView(bodyText("Cerca per vedere gli altri ${matching.size - shown.size}", 12).apply {
+                        setTextColor(Color.parseColor(COLOR_MUTED))
+                        setPadding(dp(4), dp(12), dp(4), dp(4))
+                    })
+                }
             }
             val pickerContent = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(20), dp(20), dp(20), dp(20))
                 addView(searchInput)
-                addView(genreScroll)
+                addView(optionScroll)
             }
             val picker = AlertDialog.Builder(ctx)
-                .setCustomTitle(dialogTitle("Genere"))
+                .setCustomTitle(dialogTitle(title))
                 .setView(pickerContent)
                 .setPositiveButton("Fatto", null)
                 .setNegativeButton("Chiudi", null)
                 .create()
-            searchInput.doAfterTextChanged { renderGenres(it?.toString().orEmpty()) }
-            renderGenres()
+            searchInput.doAfterTextChanged { render(it?.toString().orEmpty()) }
+            render()
             showCompactActionDialog(picker)
             makeSectionCreationDialogSlightlyTaller(picker)
             picker.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                selectedGenreIds.clear()
-                selectedGenreIds.addAll(pendingGenreIds)
-                genreChoice.text = filterText("Genere", selectedGenreValue())
+                selected.clear()
+                selected.addAll(pending)
+                onDone()
                 picker.dismiss()
             }
         }
-        val orderChoice = filterChoice("Ordine", listOf("A-Z", "Z-A", "Popolarità", "Valutazione"), { order }) {
+
+        val genreChoice = filterChoice("Genere", emptyList(), {
+            selectionValue(selectedGenreIds, "generi", genreName)
+        }, interactive = false) { }
+        genreChoice.setOnClickListener {
+            showMultiPicker("Genere", genres, selectedGenreIds, "Cerca genere") {
+                genreChoice.text = filterText("Genere", selectionValue(selectedGenreIds, "generi", genreName))
+            }
+        }
+        val excludedGenreChoice = filterChoice("Generi esclusi", emptyList(), {
+            selectionValue(excludedGenreIds, "generi", genreName)
+        }, interactive = false) { }
+        excludedGenreChoice.setOnClickListener {
+            showMultiPicker("Generi esclusi", genres, excludedGenreIds, "Cerca genere") {
+                excludedGenreChoice.text = filterText("Generi esclusi", selectionValue(excludedGenreIds, "generi", genreName))
+            }
+        }
+        val studioChoice = filterChoice("Studio", emptyList(), {
+            selectionValue(selectedStudios.keys, "studi") { selectedStudios[it] }
+        }, interactive = false) { }
+        var loadingStudios = false
+        studioChoice.setOnClickListener {
+            if (loadingStudios) return@setOnClickListener
+            loadingStudios = true
+            val baseUrl = StreamCenterPlugin.getSourceBaseUrl(sharedPref, StreamCenterPlugin.PREF_SOURCE_ANIMEUNITY)
+                .ifBlank { StreamCenterPlugin.DEFAULT_URL_ANIMEUNITY }
+            CoroutineScope(Dispatchers.IO).launch {
+                val result = runCatching {
+                    StreamCenterVpnGuard.requireInternetAccess(sharedPref)
+                    AnimeUnityArchiveCatalog.studios(baseUrl, "Mozilla/5.0 (Android 14; Mobile) AppleWebKit/537.36 Chrome/131 Safari/537.36")
+                }
+                withContext(Dispatchers.Main) {
+                    loadingStudios = false
+                    if (!isAdded) return@withContext
+                    val studios = result.getOrNull() ?: run {
+                        saveToast("Impossibile caricare gli studi da AnimeUnity")
+                        return@withContext
+                    }
+                    val names = studios.toMap()
+                    val selectedIds = linkedSetOf<Int>().apply { addAll(selectedStudios.keys) }
+                    showMultiPicker("Studio", studios, selectedIds, "Cerca studio") {
+                        val previous = selectedStudios.toMap()
+                        selectedStudios.clear()
+                        selectedIds.forEach { id -> selectedStudios[id] = names[id] ?: previous[id] ?: id.toString() }
+                        studioChoice.text = filterText("Studio", selectionValue(selectedStudios.keys, "studi") { selectedStudios[it] })
+                    }
+                }
+            }
+        }
+        val orderChoice = filterChoice("Ordine", AnimeUnityArchiveCatalog.orders.keys.toList(), { order }) {
             order = it
         }
-        val statusChoice = filterChoice("Stato", listOf("In Corso", "Terminato", "In Uscita", "Droppato"), { status }) {
+        val statusChoice = filterChoice("Stato", AnimeUnityArchiveCatalog.statuses.keys.toList(), { status }) {
             status = it
         }
-        val typeChoice = filterChoice("Tipo", listOf("TV", "TV Short", "OVA", "ONA", "Special", "Movie"), { type }) {
+        val typeChoice = filterChoice("Tipo", AnimeUnityArchiveCatalog.types.keys.toList(), { type }) {
             type = it
         }
-        val seasonChoice = filterChoice("Stagione", listOf("Inverno", "Primavera", "Estate", "Autunno"), { season }) {
+        val seasonChoice = filterChoice("Stagione", AnimeUnityArchiveCatalog.seasons.keys.toList(), { season }) {
             season = it
+        }
+        val countryChoice = filterChoice("Paese", AnimeUnityArchiveCatalog.countries.keys.toList(), { country }) {
+            country = it
+        }
+        val sourceChoice = filterChoice("Fonte", AnimeUnityArchiveCatalog.sources.keys.toList(), { source }) {
+            source = it
         }
         val dubSwitch = styledSwitch(existing?.dubbed == true, categoryAccent("anime"),
             defaultChecked = false, resetTitle = "Doppiaggio",
@@ -2184,11 +2112,16 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             listOf(
                 nameField,
                 genreChoice,
+                excludedGenreChoice,
                 yearField,
+                yearToField,
                 orderChoice,
                 statusChoice,
                 typeChoice,
                 seasonChoice,
+                studioChoice,
+                countryChoice,
+                sourceChoice,
                 dubRow,
                 countRow,
             ),
@@ -2220,6 +2153,16 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 return false
             }
             if (!hasValidAnimeUnityYear()) return false
+            val yearFrom = yearInput.text?.toString()?.toIntOrNull()
+            val yearToText = yearToInput.text?.toString()?.trim().orEmpty()
+            val yearTo = yearToText.toIntOrNull()
+            if (yearToText.isNotEmpty() && (yearToText.length != 4 || yearTo == null || (yearFrom != null && yearTo < yearFrom))) {
+                yearToInput.error = if (yearFrom != null && yearTo != null && yearTo < yearFrom) {
+                    "Deve essere uguale o successivo a «Anno»"
+                } else "Inserisci un anno di quattro cifre"
+                yearToInput.requestFocus()
+                return false
+            }
             val filters = StreamCenterAnimeArchiveFilters(
                 genreIds = selectedGenreIds.toList(),
                 year = yearInput.text?.toString()?.toIntOrNull(),
@@ -2228,6 +2171,11 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 type = type,
                 season = season,
                 dubbed = dubSwitch.isChecked,
+                excludedGenreIds = excludedGenreIds.toList(),
+                yearTo = yearTo,
+                country = country,
+                source = source,
+                studios = selectedStudios.toMap(),
             )
             val count = normalizedCount(
                 countInput.text?.toString(),
@@ -2299,7 +2247,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         return LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = verticalParams(top = 8)
-            addView(actionButton("+ Aggiungi lista di tracciamento", categoryAccent("tracking")) {
+            addView(actionButton("Aggiungi lista di tracciamento", categoryAccent("tracking")) {
                 promptCreateTrackingSection()
             })
         }
@@ -2321,6 +2269,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
     }
 
     private fun isCatalogSectionAvailable(section: StreamCenterCatalogSection): Boolean {
+        if (section.requiresTmdbApiKey && !StreamCenterTmdbApiClient.isActive()) return false
         if (section.trackingServiceKey == null) return true
         return catalogTrackingService(section)?.let(::isTrackingServiceConnected) == true
     }
@@ -2341,7 +2290,6 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 summary = if (connected) "Collegato" else "Non collegato nelle impostazioni di CloudStream",
                 accent = accent,
                 fillColor = if (connected) COLOR_CARD_ALT else COLOR_CARD_DISABLED,
-                strokeColor = if (connected) tint(accent, "66") else COLOR_STROKE,
                 leadingView = trackingServiceSiteBadge(service),
                 trailingViews = if (connected) listOf(arrow) else emptyList(),
                 topMargin = 8,
@@ -2377,7 +2325,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         val catalog = StreamCenterCatalogs.catalogs.firstOrNull { it.key == service.key }
         return catalog?.let { catalogSiteBadge(it, marginEnd = 12) } ?: siteIconBadge(
             fallback = service.title.take(1),
-            accent = COLOR_CATALOGS,
+            accent = COLOR_ACCENT,
             contentDescription = "Icona di ${service.title}",
             size = CATALOG_ICON_SIZE_DP,
             marginEnd = 12,
@@ -2401,8 +2349,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 title = status.title,
                 accent = accent,
                 fillColor = COLOR_CARD_ALT,
-                strokeColor = tint(accent, "66"),
-                leadingView = iconBadge(trackingListBadge(status), accent, size = 42, marginEnd = 12),
+                leadingView = iconBadge(trackingListBadge(status), accent, size = 36, marginEnd = 12),
                 trailingViews = listOf(arrow),
                 topMargin = 8,
                 touchTarget = arrow,
@@ -2414,7 +2361,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         }
         dialog = AlertDialog.Builder(ctx)
             .setCustomTitle(dialogTitle(
-                if (service.key == "simkl") "${service.title} · ${mediaCategory.title}" else service.title,
+                if (service.key == "simkl") "${service.title}, ${mediaCategory.title}" else service.title,
                 accent,
             ))
             .setView(content)
@@ -2458,7 +2405,6 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                     title = category.title,
                     accent = accent,
                     fillColor = COLOR_CARD_ALT,
-                    strokeColor = tint(accent, "66"),
                     trailingViews = listOf(arrow),
                     topMargin = 8,
                     touchTarget = arrow,
@@ -2473,7 +2419,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             }
         dialog = AlertDialog.Builder(ctx)
             .setCustomTitle(dialogTitle(
-                if (status == null) "SIMKL · Tipo di contenuto" else "SIMKL · ${status.title}",
+                if (status == null) "SIMKL, Tipo di contenuto" else "SIMKL, ${status.title}",
                 accent,
             ))
             .setView(content)
@@ -2576,7 +2522,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         return LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             if (catalogs.isEmpty()) {
-                addView(emptyStateCard("Nessun Catalogo", COLOR_CATALOGS))
+                addView(emptyStateCard("Nessun Catalogo", COLOR_ACCENT))
             } else {
                 catalogs.forEach { catalog -> addView(catalogCard(catalog)) }
             }
@@ -2584,7 +2530,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
     }
 
     private fun catalogCard(catalog: StreamCenterCatalogDefinition): LinearLayout {
-        val accent = COLOR_CATALOGS
+        val accent = COLOR_ACCENT
         val modifyButton = iconButton("\u270E", "Modifica ${catalog.title}", accent) {
             promptCatalogSections(catalog)
         }
@@ -2595,7 +2541,6 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             title = catalog.title,
             accent = accent,
             fillColor = COLOR_CARD,
-            strokeColor = tint(accent, "66"),
             leadingView = catalogSiteBadge(catalog, marginEnd = 12),
             trailingViews = listOf(modifyButton, deleteButton),
             topMargin = 8,
@@ -2615,7 +2560,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         return LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = verticalParams(top = 8)
-            addView(actionButton("+ Aggiungi Catalogo", COLOR_CATALOGS) {
+            addView(actionButton("Aggiungi catalogo", COLOR_ACCENT) {
                 promptCreateCatalog()
             })
         }
@@ -2623,7 +2568,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
 
     private fun promptCreateCatalog() {
         val ctx = context ?: return
-        val accent = COLOR_CATALOGS
+        val accent = COLOR_ACCENT
         val list = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(8))
@@ -2635,7 +2580,6 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 title = catalog.title,
                 accent = accent,
                 fillColor = COLOR_CARD_ALT,
-                strokeColor = tint(accent, "66"),
                 leadingView = catalogSiteBadge(catalog, marginEnd = 12),
                 trailingViews = listOf(arrow),
                 topMargin = 8,
@@ -2650,7 +2594,6 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             title = "Stremio",
             accent = COLOR_STREMIO,
             fillColor = COLOR_CARD_ALT,
-            strokeColor = tint(COLOR_STREMIO, "66"),
             leadingView = siteIconBadge(
                 fallback = "🔌",
                 accent = COLOR_STREMIO,
@@ -2781,7 +2724,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
 
     private fun promptCatalogSections(catalog: StreamCenterCatalogDefinition) {
         val ctx = context ?: return
-        val accent = COLOR_CATALOGS
+        val accent = COLOR_ACCENT
         val configured = StreamCenterCatalogs.isConfigured(sharedPref, catalog)
         val orderedSections = StreamCenterCatalogs.orderedSections(sharedPref, catalog).toMutableList()
         val selectedKeys = if (configured) {
@@ -2808,18 +2751,11 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 ) { enabled ->
                     if (available) {
                         if (enabled) selectedKeys += section.key else selectedKeys -= section.key
-                        val targetAlpha = if (enabled) 1f else 0.55f
-                        if (reduceMotion) {
-                            sectionRow.view.alpha = targetAlpha
-                        } else {
-                            sectionRow.view.animate().cancel()
-                            sectionRow.view.animate().alpha(targetAlpha).setDuration(220L).start()
-                        }
+                        animateViewAlpha(sectionRow.view, if (enabled) 1f else 0.55f)
                         animateCardFill(
                             sectionRow.view,
                             fromColor = if (enabled) COLOR_CARD_DISABLED else COLOR_CARD_ALT,
                             toColor = if (enabled) COLOR_CARD_ALT else COLOR_CARD_DISABLED,
-                            strokeColor = tint(accent, "55"),
                         )
                         typeView.setTextColor(Color.parseColor(if (enabled) accent else COLOR_MUTED))
                     }
@@ -2848,6 +2784,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                         renderSectionList()
                 }
                 val sectionType = when {
+                    !available && section.requiresTmdbApiKey -> "Serve la chiave TMDB"
                     trackingService != null -> "Tracciamento"
                     section.type == TvType.Movie -> "Film"
                     section.type in setOf(TvType.Anime, TvType.AnimeMovie, TvType.OVA) -> "Anime"
@@ -2861,7 +2798,6 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                     title = section.title,
                     accent = if (available) accent else COLOR_STROKE,
                     fillColor = if (selected) COLOR_CARD_ALT else COLOR_CARD_DISABLED,
-                    strokeColor = if (available) tint(accent, "55") else COLOR_STROKE,
                     summaryView = typeView,
                     trailingViews = listOf(moveUp, moveDown, sectionSwitch),
                     topMargin = 8,
@@ -2870,6 +2806,8 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 ) {
                         if (available) {
                             sectionSwitch.isChecked = !sectionSwitch.isChecked
+                        } else if (section.requiresTmdbApiKey) {
+                            saveToast("Serve la chiave TMDB personale: il sito non mostra più questa lista")
                         } else {
                             saveToast("Collega l'account ${trackingService?.title ?: catalog.title} in CloudStream")
                         }
@@ -2930,19 +2868,42 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
     }
 
     private fun confirmDeleteCatalog(catalog: StreamCenterCatalogDefinition) {
-        val dialog = AlertDialog.Builder(requireContext())
+        val linkedSource = catalog.stremioAddon?.let { addon ->
+            StreamCenterPlugin.getStremioAddons(sharedPref).firstOrNull { it.key == addon.key }
+        }
+        fun removeCatalog() {
+            StreamCenterCatalogs.removeCatalog(sharedPref, catalog)
+            StreamCenterPlugin.refreshCatalogs()
+            loadRows()
+            renderRows()
+        }
+        val builder = AlertDialog.Builder(requireContext())
             .setCustomTitle(dialogTitle("Elimina Catalogo"))
-            .setMessage("Vuoi rimuovere ${catalog.title}?")
-            .setPositiveButton("Elimina") { _, _ ->
-                StreamCenterCatalogs.removeCatalog(sharedPref, catalog)
-                loadRows()
-                renderRows()
-                saveToast("Catalogo ${catalog.title} eliminato")
-            }
             .setNegativeButton("Chiudi", null)
-            .create()
-        applyDialogBackdrop(dialog)
-        dialog.show()
+        if (linkedSource == null) {
+            builder
+                .setMessage("Vuoi rimuovere ${catalog.title}?")
+                .setPositiveButton("Elimina") { _, _ ->
+                    removeCatalog()
+                    saveToast("Catalogo ${catalog.title} eliminato")
+                }
+        } else {
+            builder
+                .setMessage(
+                    "${catalog.title} è configurato anche come Fonte Streaming. " +
+                        "Vuoi eliminare anche la Fonte?",
+                )
+                .setPositiveButton("Elimina entrambi") { _, _ ->
+                    StreamCenterPlugin.removeStremioAddon(sharedPref, linkedSource.key)
+                    removeCatalog()
+                    saveToast("${catalog.title} eliminato da Cataloghi e Fonti")
+                }
+                .setNeutralButton("Solo Catalogo") { _, _ ->
+                    removeCatalog()
+                    saveToast("Catalogo ${catalog.title} eliminato")
+                }
+        }
+        showCompactActionDialog(builder.create())
     }
 
     private fun tvEmptyState(): LinearLayout {
@@ -2972,15 +2933,15 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             addView(
                 actionButton(
                     if (customCount == 0) {
-                        "📺 Liste IPTV personalizzate"
+                        "Liste IPTV personalizzate"
                     } else {
-                        "📺 Liste IPTV personalizzate · $customCount"
+                        "Liste IPTV personalizzate ($customCount)"
                     },
-                    tvPresetAccent("custom"),
+                    COLOR_ACCENT,
                 ) { showIptvPlaylistManager() }.apply { layoutParams = verticalParams(top = 8) },
             )
             if (hasChannels) {
-                addView(actionButton("Testa i canali", COLOR_SUCCESS) {
+                addView(actionButton("Testa i canali", COLOR_ACCENT) {
                     testSelectedIptvChannels()
                 }.apply { layoutParams = verticalParams(top = 8) })
             }
@@ -2989,7 +2950,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
 
     private fun customPlaylistSourceLabel(playlist: StreamCenterIptv.CustomPlaylist): String {
         return when {
-            !playlist.content.isNullOrBlank() -> "Contenuto salvato · ${playlist.content.lineSequence().count()} righe"
+            !playlist.content.isNullOrBlank() -> "Contenuto salvato, ${playlist.content.lineSequence().count()} righe"
             !playlist.url.isNullOrBlank() -> runCatching { Uri.parse(playlist.url).host }.getOrNull() ?: playlist.url
             else -> "—"
         }
@@ -3006,7 +2967,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         fun rebuild() {
             listContainer.removeAllViews()
             listContainer.addView(
-                actionButton("+ Aggiungi lista", accent) {
+                actionButton("Aggiungi lista", accent) {
                     promptIptvPlaylist(null) { rebuild() }
                 }.apply { layoutParams = verticalParams() },
             )
@@ -3026,7 +2987,6 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                     icon = "📺",
                     accent = accent,
                     fillColor = COLOR_CARD_ALT,
-                    strokeColor = tint(accent, "66"),
                     summaryView = bodyText(customPlaylistSourceLabel(playlist), 12),
                     trailingViews = listOf(delete),
                     topMargin = 8,
@@ -3072,11 +3032,11 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
             layoutParams = verticalParams(top = 8)
         }
-        val fileButton = actionButton("📁 Importa file .m3u", categoryAccent("live")) {
+        val fileButton = actionButton("Importa file .m3u", categoryAccent("live")) {
             pendingPlaylistFileCallback = { text ->
                 contentInput.setText(text)
                 urlInput.setText("")
-                saveToast("File importato · ${text.lineSequence().count()} righe")
+                saveToast("File importato, ${text.lineSequence().count()} righe")
             }
             runCatching { iptvPlaylistFilePicker.launch(arrayOf("*/*")) }
                 .onFailure { saveToast("Impossibile aprire il selettore file") }
@@ -3087,12 +3047,12 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             IPTV_LANGUAGE_OPTIONS.firstOrNull { it.second == selectedLanguage }?.first
                 ?: (selectedLanguage ?: "Nessuna")
         lateinit var languageButton: TextView
-        languageButton = actionButton("🌐 Lingua: ${languageLabel()}", categoryAccent("live")) {
+        languageButton = actionButton("Lingua: ${languageLabel()}", categoryAccent("live")) {
             val picker = AlertDialog.Builder(ctx)
                 .setCustomTitle(dialogTitle("Lingua dei canali"))
                 .setItems(IPTV_LANGUAGE_OPTIONS.map { it.first }.toTypedArray()) { pickerDialog, which ->
                     selectedLanguage = IPTV_LANGUAGE_OPTIONS[which].second
-                    languageButton.text = "🌐 Lingua: ${languageLabel()}"
+                    languageButton.text = "Lingua: ${languageLabel()}"
                     pickerDialog.dismiss()
                 }
                 .create()
@@ -3137,7 +3097,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 existing.key
             }
             dialog.dismiss()
-            saveToast(if (existing == null) "Lista aggiunta · rilevo le categorie…" else "Lista aggiornata · rilevo le categorie…")
+            saveToast(if (existing == null) "Lista aggiunta, rilevo le categorie…" else "Lista aggiornata, rilevo le categorie…")
             onSaved()
             key?.let { discoverIptvPlaylistCatalog(it) }
         }
@@ -3157,7 +3117,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 if (categories.isEmpty()) {
                     saveToast("Lista senza canali validi o non raggiungibile")
                 } else {
-                    saveToast("Catalogo creato · ${categories.size} categorie")
+                    saveToast("Catalogo creato, ${categories.size} categorie")
                 }
             }
         }
@@ -3189,14 +3149,13 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             setPadding(dp(18), dp(8), dp(18), dp(4))
         }
         StreamCenterIptv.presets.forEach { preset ->
-            val presetAccent = tvPresetAccent(preset.key)
+            val presetAccent = COLOR_ACCENT
             val arrow = chevron(presetAccent)
             presetList.addView(settingsRow(
                 title = preset.title,
                 icon = preset.icon,
                 accent = presetAccent,
                 fillColor = COLOR_CARD_ALT,
-                strokeColor = tint(presetAccent, "72"),
                 trailingViews = listOf(arrow),
                 topMargin = 8,
                 touchTarget = arrow,
@@ -3212,17 +3171,6 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             .create()
         applyDialogBackdrop(dialog)
         dialog.show()
-    }
-
-    private fun tvPresetAccent(key: String): String {
-        return when (key) {
-            "rai" -> "#60A5FA"
-            "mediaset" -> "#FB923C"
-            "discovery" -> "#34D399"
-            "sky" -> "#A78BFA"
-            "la7" -> "#FACC15"
-            else -> categoryAccent("live")
-        }
     }
 
     private fun createTvSectionFromPreset(preset: StreamCenterIptv.Preset) {
@@ -3513,7 +3461,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                 }
                 val selectedCount = selected.count { it.startsWith("${region.key}:") }
                 SpannableString("${region.name} $channelCount" + when {
-                    selectedCount > 0 -> " · $selectedCount selezionati"
+                    selectedCount > 0 -> ", $selectedCount selezionati"
                     else -> ""
                 }).apply {
                     val countStart = region.name.length + 1
@@ -3542,7 +3490,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         renderList("")
 
         val dialog = AlertDialog.Builder(ctx)
-            .setCustomTitle(dialogTitle("Regione o categoria · ${tvSectionTitle(sectionKey)}"))
+            .setCustomTitle(dialogTitle("Regione o categoria: ${tvSectionTitle(sectionKey)}"))
             .setView(container)
             .setNegativeButton("Chiudi", null)
             .create()
@@ -3585,7 +3533,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
             withContext(Dispatchers.Main) {
                 if (channels.isEmpty()) {
                     AlertDialog.Builder(requireContext())
-                        .setCustomTitle(dialogTitle("TV · ${region.name}"))
+                        .setCustomTitle(dialogTitle("TV: ${region.name}"))
                         .setMessage("Nessun canale disponibile o playlist non raggiungibile.")
                         .setPositiveButton("OK", null)
                         .show()
@@ -3622,9 +3570,9 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         fun updateCounter() {
             val inRegion = selected.count { it.startsWith("${region.key}:") }
             counter.text = when {
-                visible.isEmpty() -> "Nessun canale trovato · $inRegion selezionati"
+                visible.isEmpty() -> "Nessun canale trovato, $inRegion selezionati"
                 selected.isEmpty() -> "${visible.size} canali disponibili"
-                else -> "${visible.size} canali · $inRegion selezionati qui · ${selected.size} in totale"
+                else -> "${visible.size} canali, $inRegion selezionati qui, ${selected.size} in totale"
             }
             val allRegionSelected = regionChannelIds.isNotEmpty() && regionChannelIds.all(selected::contains)
             selectAllButton.text = if (allRegionSelected) {
@@ -3690,7 +3638,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         renderList("")
 
         val dialog = AlertDialog.Builder(ctx)
-            .setCustomTitle(dialogTitle("${tvSectionTitle(sectionKey)} · ${region.name}"))
+            .setCustomTitle(dialogTitle("${tvSectionTitle(sectionKey)}: ${region.name}"))
             .setView(container)
             .setPositiveButton("Salva") { _, _ ->
                 saveIptvSelection(selected, sectionKey)
@@ -3787,7 +3735,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
                         }
                     })
                     val entryActionButton = if (entry.removed) {
-                        iconButton("↩", "Ripristina ${entry.name}", COLOR_SUCCESS, size = 30) {
+                        iconButton("↩", "Ripristina ${entry.name}", COLOR_ACCENT, size = 30) {
                             entry.removed = false
                             renderEntries()
                         }
@@ -3817,7 +3765,7 @@ class StreamCenterHomeSettingsFragment : StreamCenterCardSettingsFragment() {
         renderEntries()
 
         val dialog = AlertDialog.Builder(ctx)
-            .setCustomTitle(dialogTitle("Selezionati · ${tvSectionTitle(sectionKey)}"))
+            .setCustomTitle(dialogTitle("Selezionati: ${tvSectionTitle(sectionKey)}"))
             .setView(container)
             .setPositiveButton("Salva") { _, _ ->
                 val kept = entries.filterNot { it.removed }.map { it.id }

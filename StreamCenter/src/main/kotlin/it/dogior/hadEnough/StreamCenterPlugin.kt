@@ -1,10 +1,17 @@
 package it.dogior.hadEnough
 
 import it.dogior.hadEnough.extensions.InstalledExtensionSources
+import it.dogior.hadEnough.anime.source.AnimeUnityArchiveCatalog
 
 import it.dogior.hadEnough.catalog.StreamCenterCatalogs
 import it.dogior.hadEnough.catalog.StreamCenterHomeImports
+import it.dogior.hadEnough.catalog.StreamCenterUnairedResume
 import it.dogior.hadEnough.tracking.TrackingIdService
+import it.dogior.hadEnough.tracking.StreamCenterTrackingOverrides
+import it.dogior.hadEnough.localsync.StreamCenterLocalSyncAutoConfig
+import it.dogior.hadEnough.localsync.StreamCenterLocalSyncAutoRunner
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbCredential
+import it.dogior.hadEnough.tmdb.StreamCenterTmdbUserAgent
 import it.dogior.hadEnough.settings.*
 import it.dogior.hadEnough.iptv.StreamCenterIptv
 import it.dogior.hadEnough.stremio.*
@@ -13,11 +20,13 @@ import it.dogior.hadEnough.cache.StreamCenterHomeCalendarCache
 import it.dogior.hadEnough.torrent.StreamCenterExtCloudflareSession
 import it.dogior.hadEnough.torrent.StreamCenterTorrentPreferences
 import it.dogior.hadEnough.util.StreamCenterLogger
+import it.dogior.hadEnough.util.StreamCenterDevice
 import it.dogior.hadEnough.util.StreamCenterVpnGuard
 
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.appcompat.app.AppCompatActivity
+import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.syncproviders.SyncIdName
@@ -81,9 +90,17 @@ data class StreamCenterAnimeArchiveFilters(
     val type: String? = null,
     val season: String? = null,
     val dubbed: Boolean = false,
+    val excludedGenreIds: List<Int> = emptyList(),
+    val yearTo: Int? = null,
+    val country: String? = null,
+    val source: String? = null,
+    val studios: Map<Int, String> = emptyMap(),
 ) {
     val selectedGenreIds: List<Int>
         get() = genreIds.filter { it > 0 }.distinct()
+
+    val selectedExcludedGenreIds: List<Int>
+        get() = excludedGenreIds.filter { it > 0 && it !in genreIds }.distinct()
 }
 
 data class StreamCenterTvArchiveFilters(
@@ -143,8 +160,17 @@ class StreamCenterPlugin : Plugin() {
         const val PREF_VISUAL_EFFECTS_PUBLIC_IP = "visualEffectsPublicIp"
         const val PREF_REQUIRE_VPN = "requireVpn"
         const val PREF_FORCE_TV_MODE = "forceTvMode"
+        const val PREF_LIBASS_SUBTITLES = "libassSubtitles"
         const val PREF_MEDIA_CACHE_ENABLED = "mediaCacheEnabled"
         const val PREF_HOME_CALENDAR_CACHE_ENABLED = "homeCalendarCacheEnabled"
+        const val PREF_TMDB_SCORE_CACHE_ENABLED = "tmdbScoreCacheEnabled"
+        const val PREF_LAZY_HOME = "lazyHome"
+        const val PREF_LAZY_HOME_WAIT_MS = "lazyHomeWaitMs"
+        const val PREF_LAZY_HOME_PARALLEL_SECTIONS = "lazyHomeParallelSections"
+        const val LAZY_HOME_DEFAULT_WAIT_MS = 1_000
+        const val LAZY_HOME_DEFAULT_PARALLEL_SECTIONS = 6
+        val LAZY_HOME_WAIT_OPTIONS_MS = listOf(500, 1_000, 2_000, 3_000)
+        val LAZY_HOME_PARALLEL_OPTIONS = listOf(3, 6, 9)
         const val PREF_MEDIA_CACHE_MAX_ENTRIES = "mediaCacheMaxEntries"
         const val PREF_MEDIA_CACHE_MAX_MB = "mediaCacheMaxMb"
         const val PREF_MEDIA_CACHE_COMPLETED_DAYS = "mediaCacheCompletedDays"
@@ -165,6 +191,9 @@ class StreamCenterPlugin : Plugin() {
         const val PREF_ANIME_CUSTOM_SECTIONS = "animeCustomSections"
         const val PREF_ANIME_CUSTOM_SECTION_COUNTER = "animeCustomSectionCounter"
         const val ANIME_CUSTOM_SECTION_PREFIX = "anime_custom_"
+        private const val ANIME_FILTER_GENRES_KEY = "genres"
+        private const val ANIME_FILTER_LEGACY_GENRES_KEY = "genreIds"
+        private const val ANIME_FILTER_EXCLUDED_GENRES_KEY = "genresExclude"
         const val PREF_TV_CUSTOM_SECTIONS = "tvCustomSections"
         const val PREF_TV_CUSTOM_SECTION_COUNTER = "tvCustomSectionCounter"
         const val TV_CUSTOM_SECTION_PREFIX = "tv_custom_"
@@ -191,11 +220,11 @@ class StreamCenterPlugin : Plugin() {
         const val PREF_URL_VIXSRC = "urlVixSrc"
         const val PREF_URL_VIDXGO = "urlVidxGo"
 
-        const val DEFAULT_URL_ANIMEUNITY = "https://www.animeunity.co"
+        const val DEFAULT_URL_ANIMEUNITY = "https://animeunity.cx"
         const val DEFAULT_URL_ANIMEWORLD = "https://www.animeworld.ac"
         const val DEFAULT_URL_ANIMESATURN = "https://www.animesaturn.net"
-        const val DEFAULT_URL_STREAMINGCOMMUNITY = "https://streamingcommunityz.photography"
-        const val DEFAULT_URL_VIXCLOUD = "https://vixcloud.co"
+        const val DEFAULT_URL_STREAMINGCOMMUNITY = "https://streamingcommunityz.mov"
+        const val DEFAULT_URL_VIXCLOUD = "https://vixcloud.cc"
         const val DEFAULT_URL_VIXSRC = "https://vixsrc.to"
         const val DEFAULT_URL_VIDXGO = "https://v.vidxgo.co"
 
@@ -205,6 +234,11 @@ class StreamCenterPlugin : Plugin() {
 
         const val PREF_AUTO_UPDATE_SOURCE_URLS = "autoUpdateSourceUrls"
         const val PREF_TMDB_SEARCH_FALLBACK = "tmdbSearchFallback"
+        const val PREF_ONE_TAP_PLAYBACK = "oneTapPlayback"
+        const val PREF_ANIME_AUDIO_PREFERENCE = "animeAudioPreference"
+        const val ANIME_AUDIO_SUB = "sub"
+        const val ANIME_AUDIO_DUB = "dub"
+        const val PREF_REMOTE_CONTROL = "remoteControl"
 
         const val PREF_ANILIST_RPM = "anilistRequestsPerMinute"
         const val DEFAULT_ANILIST_RPM = 30
@@ -287,6 +321,36 @@ class StreamCenterPlugin : Plugin() {
                 key = "anime_random",
                 data = "au:random",
                 defaultCount = DEFAULT_HOME_COUNT,
+            ),
+            StreamCenterHomeSectionDefinition(
+                key = "anime_calendar_tomorrow",
+                data = "au:calendar:tomorrow",
+                defaultCount = DEFAULT_HOME_COUNT,
+                defaultEnabled = false,
+            ),
+            StreamCenterHomeSectionDefinition(
+                key = "anime_top_day",
+                data = "au:top:day",
+                defaultCount = DEFAULT_HOME_COUNT,
+                defaultEnabled = false,
+            ),
+            StreamCenterHomeSectionDefinition(
+                key = "anime_top_week",
+                data = "au:top:week",
+                defaultCount = DEFAULT_HOME_COUNT,
+                defaultEnabled = false,
+            ),
+            StreamCenterHomeSectionDefinition(
+                key = "anime_top_month",
+                data = "au:top:month",
+                defaultCount = DEFAULT_HOME_COUNT,
+                defaultEnabled = false,
+            ),
+            StreamCenterHomeSectionDefinition(
+                key = "anime_upcoming",
+                data = "au:upcoming",
+                defaultCount = DEFAULT_HOME_COUNT,
+                defaultEnabled = false,
             ),
             StreamCenterHomeSectionDefinition(
                 key = "tv_trending",
@@ -372,6 +436,7 @@ class StreamCenterPlugin : Plugin() {
 
         internal var activeSharedPref: SharedPreferences? = null
         internal var activeContext: Context? = null
+        @Volatile internal var completeResetInProgress = false
         private var activePlugin: StreamCenterPlugin? = null
 
         internal fun refreshCatalogs() {
@@ -387,11 +452,17 @@ class StreamCenterPlugin : Plugin() {
                 ?: context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val failures = listOfNotNull(
                 runCatching {
-                    check(preferences.edit().clear().commit()) {
+                    val editor = preferences.edit()
+                    preferences.all.keys.filterNot(::isPreservedOnReset).forEach(editor::remove)
+                    check(editor.commit()) {
                         "Impossibile cancellare la configurazione principale."
                     }
                 }.exceptionOrNull(),
                 runCatching { StreamCenterBackupManager.resetDirectory(context) }.exceptionOrNull(),
+                runCatching { StreamCenterLocalSyncAutoConfig.reset(context) }.exceptionOrNull(),
+                runCatching { StreamCenterLocalSyncAutoRunner.refresh() }.exceptionOrNull(),
+                runCatching { it.dogior.hadEnough.remote.StreamCenterRemoteQueue.clear(context) }.exceptionOrNull(),
+                runCatching { it.dogior.hadEnough.remote.StreamCenterRemote.refresh() }.exceptionOrNull(),
                 runCatching { StreamCenter.resetRuntimeConfiguration() }.exceptionOrNull(),
                 runCatching { StreamCenterIptv.setCustomPlaylists(emptyList()) }.exceptionOrNull(),
                 runCatching { StreamCenterStremioManifestRefreshNotice.reset() }.exceptionOrNull(),
@@ -403,6 +474,19 @@ class StreamCenterPlugin : Plugin() {
                 )
             }
         }
+
+        private val PRESERVED_ON_RESET = setOf(
+            StreamCenterTrackingOverrides.PREF_OVERRIDES,
+            PREF_MEDIA_CACHE_ENABLED,
+            PREF_HOME_CALENDAR_CACHE_ENABLED,
+            PREF_TMDB_SCORE_CACHE_ENABLED,
+            PREF_MEDIA_CACHE_MAX_ENTRIES,
+            PREF_MEDIA_CACHE_MAX_MB,
+            PREF_MEDIA_CACHE_COMPLETED_DAYS,
+        )
+
+        private fun isPreservedOnReset(key: String): Boolean =
+            key in PRESERVED_ON_RESET || StreamCenterTmdbCredential.isDeviceOnly(key)
 
         fun shouldShowHomeScore(sharedPref: SharedPreferences?): Boolean {
             return sharedPref?.getBoolean(PREF_SHOW_HOME_SCORE, true) ?: true
@@ -483,6 +567,24 @@ class StreamCenterPlugin : Plugin() {
         fun isHomeCalendarCacheEnabled(sharedPref: SharedPreferences?): Boolean =
             sharedPref?.getBoolean(PREF_HOME_CALENDAR_CACHE_ENABLED, false) ?: false
 
+        fun isTmdbScoreCacheEnabled(sharedPref: SharedPreferences?): Boolean =
+            sharedPref?.getBoolean(PREF_TMDB_SCORE_CACHE_ENABLED, defaultTmdbScoreCacheEnabled())
+                ?: defaultTmdbScoreCacheEnabled()
+
+        fun defaultTmdbScoreCacheEnabled(): Boolean = !StreamCenterDevice.isLowPower(activeContext)
+
+        fun isLazyHomeEnabled(sharedPref: SharedPreferences?): Boolean =
+            sharedPref?.getBoolean(PREF_LAZY_HOME, true) ?: true
+
+        fun lazyHomeWaitMs(sharedPref: SharedPreferences?): Int =
+            (sharedPref?.getInt(PREF_LAZY_HOME_WAIT_MS, LAZY_HOME_DEFAULT_WAIT_MS) ?: LAZY_HOME_DEFAULT_WAIT_MS)
+                .takeIf { it in LAZY_HOME_WAIT_OPTIONS_MS } ?: LAZY_HOME_DEFAULT_WAIT_MS
+
+        fun lazyHomeParallelSections(sharedPref: SharedPreferences?): Int =
+            (sharedPref?.getInt(PREF_LAZY_HOME_PARALLEL_SECTIONS, LAZY_HOME_DEFAULT_PARALLEL_SECTIONS)
+                ?: LAZY_HOME_DEFAULT_PARALLEL_SECTIONS)
+                .takeIf { it in LAZY_HOME_PARALLEL_OPTIONS } ?: LAZY_HOME_DEFAULT_PARALLEL_SECTIONS
+
         fun mediaCacheMaxEntries(sharedPref: SharedPreferences?): Int =
             (sharedPref?.getInt(PREF_MEDIA_CACHE_MAX_ENTRIES, MEDIA_CACHE_DEFAULT_MAX_ENTRIES)
                 ?: MEDIA_CACHE_DEFAULT_MAX_ENTRIES).coerceIn(10, 5000)
@@ -493,7 +595,11 @@ class StreamCenterPlugin : Plugin() {
 
         fun mediaCacheCompletedDays(sharedPref: SharedPreferences?): Int =
             (sharedPref?.getInt(PREF_MEDIA_CACHE_COMPLETED_DAYS, MEDIA_CACHE_DEFAULT_COMPLETED_DAYS)
-                ?: MEDIA_CACHE_DEFAULT_COMPLETED_DAYS).coerceIn(1, 365)
+                ?: MEDIA_CACHE_DEFAULT_COMPLETED_DAYS).coerceIn(1, StreamCenterMediaCache.MAX_RETENTION_DAYS)
+
+        fun isLibassSubtitlesEnabled(sharedPref: SharedPreferences?): Boolean {
+            return sharedPref?.getBoolean(PREF_LIBASS_SUBTITLES, true) ?: true
+        }
 
         fun isForceTvModeEnabled(sharedPref: SharedPreferences?): Boolean {
             return sharedPref?.getBoolean(PREF_FORCE_TV_MODE, false) ?: false
@@ -761,6 +867,10 @@ class StreamCenterPlugin : Plugin() {
                 remove(PREF_STREMIO_ADDONS)
                 remove(PREF_AUTO_UPDATE_SOURCE_URLS)
                 remove(PREF_TMDB_SEARCH_FALLBACK)
+                remove(PREF_ONE_TAP_PLAYBACK)
+                remove(PREF_ANIME_AUDIO_PREFERENCE)
+                remove(PREF_REMOTE_CONTROL)
+                remove(StreamCenterTmdbUserAgent.PREF_KEY)
                 stremioEnabledKeys.forEach { key -> remove(key) }
             }.apply()
         }
@@ -851,6 +961,15 @@ class StreamCenterPlugin : Plugin() {
         fun isSourceUrlAutoUpdateEnabled(sharedPref: SharedPreferences?): Boolean {
             return sharedPref?.getBoolean(PREF_AUTO_UPDATE_SOURCE_URLS, true) ?: true
         }
+
+        fun isOneTapPlaybackEnabled(sharedPref: SharedPreferences?): Boolean =
+            sharedPref?.getBoolean(PREF_ONE_TAP_PLAYBACK, false) ?: false
+
+        fun prefersDubbedAnime(sharedPref: SharedPreferences?): Boolean =
+            sharedPref?.getString(PREF_ANIME_AUDIO_PREFERENCE, ANIME_AUDIO_SUB) == ANIME_AUDIO_DUB
+
+        fun isRemoteControlEnabled(sharedPref: SharedPreferences?): Boolean =
+            sharedPref?.getBoolean(PREF_REMOTE_CONTROL, false) ?: false
 
         fun isTmdbSearchFallbackEnabled(sharedPref: SharedPreferences?): Boolean =
             sharedPref?.getBoolean(PREF_TMDB_SEARCH_FALLBACK, true) ?: true
@@ -1008,17 +1127,17 @@ class StreamCenterPlugin : Plugin() {
                 }
         }
 
-        fun getBuildInfoText(): String {
-            val rawCommit = BuildConfig.BUILD_COMMIT_SHA.trim()
-            val rawBuildCompletedAt = BuildConfig.BUILD_COMPLETED_AT_ROME.trim()
-            val shortCommit = rawCommit.takeIf { it.isNotEmpty() && it != "unknown" }?.take(7)
-            val buildCompletedAt = rawBuildCompletedAt.replace(' ', ' ')
-            return when {
-                shortCommit != null && buildCompletedAt.isNotEmpty() ->
-                    "Commit $shortCommit\nBuild $buildCompletedAt"
-                shortCommit != null -> "Commit $shortCommit"
-                else -> "???"
-            }
+        fun getBuildInfo(): List<Pair<String, String>> {
+            val commit = BuildConfig.BUILD_COMMIT_SHA.trim().takeIf { it.isNotEmpty() && it != "unknown" }?.take(7)
+            val completedAt = BuildConfig.BUILD_COMPLETED_AT_ROME.replace('\u00A0', ' ').trim()
+            val build = Regex("""^(\d{2}/\d{2})/\d{4} (\d{2}:\d{2})""").find(completedAt)
+                ?.let { "${it.groupValues[1]} ${it.groupValues[2]}" }
+                ?: completedAt.takeIf(String::isNotEmpty)
+            return listOfNotNull(
+                "Versione" to BuildConfig.PLUGIN_VERSION,
+                commit?.let { "Commit" to it },
+                build?.let { "Build" to it },
+            )
         }
 
         fun sectionEnabledKey(sectionKey: String): String = "home_${sectionKey}_enabled"
@@ -1156,6 +1275,11 @@ class StreamCenterPlugin : Plugin() {
                 "anime_calendar" -> "Anime: calendario (%Giorno%)"
                 "anime_latest" -> "Anime: ultimi episodi"
                 "anime_random" -> "Anime: random"
+                "anime_calendar_tomorrow" -> "Anime: calendario di domani"
+                "anime_top_day" -> "Anime: più visti di oggi"
+                "anime_top_week" -> "Anime: più visti della settimana"
+                "anime_top_month" -> "Anime: più visti del mese"
+                "anime_upcoming" -> "Anime: in arrivo"
                 "tv_trending" -> "Serie TV: titoli del momento"
                 "tv_catch_up" -> "Serie da continuare"
                 "tv_latest" -> "Serie TV: aggiunte di recente"
@@ -1567,15 +1691,14 @@ class StreamCenterPlugin : Plugin() {
             val raw = sharedPref?.getString(animeCustomFiltersKey(sectionKey), null) ?: return null
             return runCatching {
                 val json = JSONObject(raw)
-                val genreIds = json.optJSONArray("genreIds")
-                    ?.let { values ->
-                        buildList {
-                            for (index in 0 until values.length()) {
-                                values.optInt(index).takeIf { it > 0 }?.let(::add)
-                            }
-                        }
-                    }
-                    .orEmpty()
+                fun ids(key: String): List<Int> = json.optJSONArray(key)?.let { values ->
+                    (0 until values.length()).mapNotNull { index -> values.optInt(index).takeIf { it > 0 } }
+                }.orEmpty()
+                val genreIds = if (json.has(ANIME_FILTER_GENRES_KEY)) {
+                    ids(ANIME_FILTER_GENRES_KEY)
+                } else {
+                    ids(ANIME_FILTER_LEGACY_GENRES_KEY).mapNotNull(AnimeUnityArchiveCatalog::genreFromLegacyId)
+                }
                 StreamCenterAnimeArchiveFilters(
                     genreIds = genreIds,
                     year = json.optInt("year").takeIf { it > 0 },
@@ -1584,6 +1707,17 @@ class StreamCenterPlugin : Plugin() {
                     type = json.optString("type").takeIf { it.isNotBlank() },
                     season = json.optString("season").takeIf { it.isNotBlank() },
                     dubbed = json.optBoolean("dubbed", false),
+                    excludedGenreIds = ids(ANIME_FILTER_EXCLUDED_GENRES_KEY),
+                    yearTo = json.optInt("yearTo").takeIf { it > 0 },
+                    country = json.optString("country").takeIf { it.isNotBlank() },
+                    source = json.optString("source").takeIf { it.isNotBlank() },
+                    studios = json.optJSONArray("studios")?.let { values ->
+                        (0 until values.length()).mapNotNull { index ->
+                            val studio = values.optJSONObject(index) ?: return@mapNotNull null
+                            val id = studio.optInt("id").takeIf { it > 0 } ?: return@mapNotNull null
+                            id to studio.optString("name").ifBlank { id.toString() }
+                        }.toMap()
+                    }.orEmpty(),
                 )
             }.getOrNull()
         }
@@ -1610,13 +1744,22 @@ class StreamCenterPlugin : Plugin() {
 
         private fun animeFiltersToJson(filters: StreamCenterAnimeArchiveFilters): String = JSONObject().apply {
             val genreIds = filters.selectedGenreIds
-            if (genreIds.isNotEmpty()) put("genreIds", JSONArray(genreIds))
+            put(ANIME_FILTER_GENRES_KEY, JSONArray(genreIds))
             filters.year?.let { put("year", it) }
             filters.order?.let { put("order", it) }
             filters.status?.let { put("status", it) }
             filters.type?.let { put("type", it) }
             filters.season?.let { put("season", it) }
             put("dubbed", filters.dubbed)
+            filters.selectedExcludedGenreIds.takeIf { it.isNotEmpty() }?.let { put(ANIME_FILTER_EXCLUDED_GENRES_KEY, JSONArray(it)) }
+            filters.yearTo?.let { put("yearTo", it) }
+            filters.country?.let { put("country", it) }
+            filters.source?.let { put("source", it) }
+            if (filters.studios.isNotEmpty()) {
+                put("studios", JSONArray().apply {
+                    filters.studios.forEach { (id, name) -> put(JSONObject().put("id", id).put("name", name)) }
+                })
+            }
         }.toString()
 
         fun deleteAnimeCustomSection(sharedPref: SharedPreferences?, sectionKey: String) {
@@ -1967,6 +2110,17 @@ class StreamCenterPlugin : Plugin() {
 
         internal fun resetHomeConfiguration(sharedPref: SharedPreferences?) {
             val preferences = sharedPref ?: return
+            resetHomeSectionsConfiguration(preferences)
+            preferences.edit().apply {
+                preferences.all.keys.filter { it.startsWith("home_category_") }.forEach { remove(it) }
+                remove(PREF_HOME_CATEGORY_ORDER)
+                remove(PREF_IPTV_REGION)
+            }.apply()
+            clearIptvCustomPlaylists(preferences)
+        }
+
+        internal fun resetHomeSectionsConfiguration(sharedPref: SharedPreferences?) {
+            val preferences = sharedPref ?: return
             val sectionPreferencePrefixes = listOf(
                 "home_",
                 "iptvSectionChannels_",
@@ -1977,15 +2131,14 @@ class StreamCenterPlugin : Plugin() {
                 "movieCustomFilters_",
             )
             val sectionPreferenceKeys = preferences.all.keys.filter { key ->
-                sectionPreferencePrefixes.any { prefix -> key.startsWith(prefix) }
+                !key.startsWith("home_category_") &&
+                    sectionPreferencePrefixes.any { prefix -> key.startsWith(prefix) }
             }
             preferences.edit().apply {
                 sectionPreferenceKeys.forEach { key -> remove(key) }
                 remove(PREF_HOME_ORDER)
                 remove(PREF_HOME_FREE_ORDER)
                 remove(StreamCenterHomeImports.PREF_SECTIONS)
-                remove(PREF_HOME_CATEGORY_ORDER)
-                remove(PREF_IPTV_REGION)
                 remove(PREF_IPTV_CUSTOM_SECTIONS)
                 remove(PREF_IPTV_CUSTOM_SECTION_COUNTER)
                 remove(PREF_ANIME_CUSTOM_SECTIONS)
@@ -1997,7 +2150,6 @@ class StreamCenterPlugin : Plugin() {
                 remove(PREF_TRACKING_CUSTOM_SECTIONS)
                 remove(PREF_TRACKING_CUSTOM_SECTION_COUNTER)
             }.apply()
-            clearIptvCustomPlaylists(preferences)
         }
 
         fun getIptvRegion(sharedPref: SharedPreferences?): String {
@@ -2030,23 +2182,54 @@ class StreamCenterPlugin : Plugin() {
     }
 
     private var sharedPref: SharedPreferences? = null
-    private val registeredCatalogKeys = mutableSetOf<String>()
+    private val registeredCatalogs = mutableMapOf<String, StreamCenter>()
 
     private fun registerConfiguredCatalogs() {
         val preferences = sharedPref ?: return
-        if (!isHomeCategoryEnabled(preferences, StreamCenterCatalogs.CATEGORY_KEY)) return
-        StreamCenterCatalogs.configuredCatalogs(preferences).forEach { catalog ->
-            if (registeredCatalogKeys.add(catalog.key)) {
-                registerMainAPI(StreamCenter(preferences, catalogDefinition = catalog))
+        synchronized(registeredCatalogs) {
+            val configured = StreamCenterCatalogs.configuredCatalogs(preferences)
+            val configuredKeys = configured.mapTo(mutableSetOf()) { it.key }
+            registeredCatalogs.keys.filterNot { it in configuredKeys }.forEach { key ->
+                registeredCatalogs.remove(key)?.let(::unregisterCatalogApi)
+            }
+            if (!isHomeCategoryEnabled(preferences, StreamCenterCatalogs.CATEGORY_KEY)) return
+            configured.forEach { catalog ->
+                if (catalog.key !in registeredCatalogs) {
+                    val api = StreamCenter(preferences, catalogDefinition = catalog)
+                    registeredCatalogs[catalog.key] = api
+                    registerMainAPI(api)
+                }
             }
         }
+    }
+
+    private fun unregisterCatalogApi(api: StreamCenter) {
+        runCatching { APIHolder.removePluginMapping(api) }
+        runCatching { APIHolder.allProviders.remove(api) }
+        StreamCenterLogger.logMenu(
+            action = "Catalogo rimosso dai provider di CloudStream",
+            metadata = mapOf("catalogo" to api.name),
+        )
     }
 
     override fun load(context: Context) {
         sharedPref = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         activeSharedPref = sharedPref
         activeContext = context.applicationContext
+        context.getSharedPreferences("StreamCenterPersonalRadar", Context.MODE_PRIVATE).edit().clear().apply()
+        sharedPref?.let { prefs ->
+            val retired = "tv_personal_radar"
+            val storedOrder = prefs.getString(PREF_HOME_ORDER, null)
+            prefs.edit().apply {
+                prefs.all.keys.filter { it.startsWith("home_${retired}_") }.forEach { remove(it) }
+                if (storedOrder?.split(',')?.any { it.trim() == retired } == true) {
+                    putString(PREF_HOME_ORDER, storedOrder.split(',').filterNot { it.trim() == retired }.joinToString(","))
+                }
+            }.apply()
+        }
         StreamCenterHomeCalendarCache.initialize(context.filesDir, isHomeCalendarCacheEnabled(sharedPref))
+        StreamCenterHomeReuse.install(sharedPref)
+        StreamCenterUnairedResume.install(context.applicationContext)
         activePlugin = this
         StreamCenterLogger.startSession(
             context = context,
@@ -2064,6 +2247,16 @@ class StreamCenterPlugin : Plugin() {
         }
 
         it.dogior.hadEnough.localsync.StreamCenterLocalSyncAutoRunner.attach(context.applicationContext)
+        it.dogior.hadEnough.settings.StreamCenterBundledLogos.install(filename)
+        it.dogior.hadEnough.settings.StreamCenterResultTrackingButton.install(context)
+        it.dogior.hadEnough.subtitles.StreamCenterAssSubtitles.install(context, filename) {
+            isLibassSubtitlesEnabled(sharedPref)
+        }
+        it.dogior.hadEnough.playback.StreamCenterPlaybackInsights.install(context) {
+            isOneTapPlaybackEnabled(sharedPref)
+        }
+        it.dogior.hadEnough.remote.StreamCenterRemote.install(context)
+        it.dogior.hadEnough.playback.StreamCenterVpnBadge.install(context)
 
         registerMainAPI(StreamCenter(sharedPref))
         registerMainAPI(StreamCenter(sharedPref, StreamCenter.SEARCH_SECTION_MOVIES))
@@ -2075,6 +2268,8 @@ class StreamCenterPlugin : Plugin() {
         if (StreamCenterMediaCache.isEnabled(sharedPref)) {
             Thread { runCatching { StreamCenterMediaCache.refreshCompletedExpiry() } }.start()
         }
+        registerVideoClickAction(it.dogior.hadEnough.remote.StreamCenterRemoteEpisodeAction())
+        registerVideoClickAction(it.dogior.hadEnough.remote.StreamCenterRemoteSourceAction())
         registerVideoClickAction(it.dogior.hadEnough.torrent.StreamCenterLibreTorrentAction())
         registerVideoClickAction(it.dogior.hadEnough.torrent.StreamCenterTorrentDetailsAction())
 
