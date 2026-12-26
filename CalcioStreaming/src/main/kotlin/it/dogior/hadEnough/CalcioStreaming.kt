@@ -18,7 +18,7 @@ import kotlin.io.encoding.Base64
 
 class CalcioStreaming : MainAPI() {
     override var lang = "it"
-    override var mainUrl = "https://finale.direttecommunity.online/"
+    override var mainUrl = "https://palo.direttecommunity.online/"
     override var name = "CalcioStreaming"
     override val hasMainPage = true
     override val hasChromecastSupport = true
@@ -130,7 +130,7 @@ class CalcioStreaming : MainAPI() {
     }
 
     private suspend fun extractVideoStream(url: String, name: String): Link? {
-        return if(url.contains("sportsonlinee") || url.contains("sportsonliine")){
+        return if(url.contains("sportsonli")){
             extractSportsOnline(name, url, 0)
         } else if(url.contains("zicotv")) {
             extractZicoTv(name, url)

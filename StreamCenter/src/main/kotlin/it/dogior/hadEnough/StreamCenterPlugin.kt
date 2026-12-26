@@ -220,10 +220,10 @@ class StreamCenterPlugin : Plugin() {
         const val PREF_URL_VIXSRC = "urlVixSrc"
         const val PREF_URL_VIDXGO = "urlVidxGo"
 
-        const val DEFAULT_URL_ANIMEUNITY = "https://animeunity.cx"
+        const val DEFAULT_URL_ANIMEUNITY = "https://animeunity.cv"
         const val DEFAULT_URL_ANIMEWORLD = "https://www.animeworld.ac"
         const val DEFAULT_URL_ANIMESATURN = "https://www.animesaturn.net"
-        const val DEFAULT_URL_STREAMINGCOMMUNITY = "https://streamingcommunityz.mov"
+        const val DEFAULT_URL_STREAMINGCOMMUNITY = "https://streamingcommunityz.how"
         const val DEFAULT_URL_VIXCLOUD = "https://vixcloud.cc"
         const val DEFAULT_URL_VIXSRC = "https://vixsrc.to"
         const val DEFAULT_URL_VIDXGO = "https://v.vidxgo.co"
@@ -832,8 +832,14 @@ class StreamCenterPlugin : Plugin() {
             if (prefKey == PREF_SOURCE_ANIMEUNITY && stored in setOf(
                     "https://www.animeunity.so", "https://animeunity.so",
                     "https://www.animeunity.to", "https://animeunity.to",
+                    "https://www.animeunity.cx", "https://animeunity.cx",
                 )) {
                 return DEFAULT_URL_ANIMEUNITY
+            }
+            if (prefKey == PREF_SOURCE_STREAMINGCOMMUNITY &&
+                stored == "https://streamingcommunityz.mov"
+            ) {
+                return DEFAULT_URL_STREAMINGCOMMUNITY
             }
             return stored ?: source.defaultUrl.trimEnd('/')
         }

@@ -29,9 +29,9 @@ internal fun runAnimeUnitySmoke(context: Context) {
             }
             suspend fun advanced(): List<SearchResponse> = section("advanced").items.single().list
             test("domain normalization and saved .co migration") {
-                for (domain in listOf("www.animeunity.cx", "animeunity.cx", "https://www.animeunity.co/", "https://animeunity.co/")) {
+                for (domain in listOf("www.animeunity.cv", "animeunity.cv", "www.animeunity.cx", "animeunity.cx", "https://www.animeunity.co/", "https://animeunity.co/")) {
                     str(AnimeUnityPlugin.PREF_SITE_URL, domain)
-                    check(provider.mainUrl == "https://animeunity.cx") { provider.mainUrl }
+                    check(provider.mainUrl == "https://animeunity.cv") { provider.mainUrl }
                 }
                 str(AnimeUnityPlugin.PREF_SITE_URL, "https://example.org/")
                 check(provider.mainUrl == "https://example.org")

@@ -60,7 +60,7 @@ class StreamingCommunity(
     override val hasMainPage = true
 
     companion object {
-        const val DEFAULT_BASE_URL = "https://streamingunity.fun/"
+        const val DEFAULT_BASE_URL = "https://streamingunity.day/"
         var name = "StreamingCommunity"
         const val TAG = "SCommunity"
 
@@ -100,7 +100,9 @@ class StreamingCommunity(
         private fun normalizeKnownHost(host: String): String {
             return when (host.lowercase()) {
                 "streamingunity.biz",
-                "www.streamingunity.biz" -> DEFAULT_BASE_URL.toHttpUrl().host
+                "www.streamingunity.biz",
+                "streamingunity.fun",
+                "www.streamingunity.fun" -> DEFAULT_BASE_URL.toHttpUrl().host
 
                 else -> host
             }

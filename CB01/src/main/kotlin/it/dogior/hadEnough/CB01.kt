@@ -44,7 +44,7 @@ import org.jsoup.nodes.Document
 import java.net.URLEncoder
 
 class CB01 : MainAPI() {
-    override var mainUrl = "https://cb01uno.uno"
+    override var mainUrl = "https://cb01one.world"
     override var name = "CB01"
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Cartoon)
     override var lang = "it"

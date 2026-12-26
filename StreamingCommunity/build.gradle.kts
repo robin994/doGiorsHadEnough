@@ -1,7 +1,7 @@
 import org.jetbrains.kotlin.konan.properties.Properties
 
 // use an integer for version numbers
-version = 35
+version = 36
 
 
 cloudstream {
@@ -28,7 +28,7 @@ cloudstream {
     requiresResources = true
     language = "it"
 
-    iconUrl = "https://streamingunity.dog/apple-touch-icon.png?v=2"
+    iconUrl = "https://streamingunity.day/apple-touch-icon.png?v=2"
 }
 
 android {

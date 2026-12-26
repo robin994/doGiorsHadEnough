@@ -32,7 +32,7 @@ val buildCommitSha = resolveBuildCommitSha()
 val buildCompletedAtRome = resolveBuildCompletedAtRome()
 
 // use an integer for version numbers
-version = 33
+version = 34
 
 
 cloudstream {
@@ -58,7 +58,7 @@ cloudstream {
     language = "it"
     requiresResources = true
 
-    iconUrl = "https://animeunity.cx/icon/apple-touch-icon.png"
+    iconUrl = "https://animeunity.cv/icon/apple-touch-icon.png"
 }
 
 android {

@@ -13,7 +13,7 @@ class VixCloudExtractor(
     private val sourceName: String = "VixCloud",
     private val displayName: String = "AnimeUnity",
 ) : ExtractorApi() {
-    override val mainUrl = "vixcloud.co"
+    override val mainUrl = "vixcloud.cc"
     override val name = "VixCloud"
     override val requiresReferer = true
     private var referer: String? = null

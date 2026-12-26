@@ -11,7 +11,7 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import org.json.JSONObject
 
 class VixCloudExtractor : ExtractorApi() {
-    override val mainUrl = "vixcloud.co"
+    override val mainUrl = "vixcloud.cc"
     override val name = "VixCloud"
     override val requiresReferer = true
     val TAG = "VixCloudExtractor"

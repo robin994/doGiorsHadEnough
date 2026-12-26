@@ -1,5 +1,5 @@
 // use an integer for version numbers
-version = 9
+version = 10
 
 
 cloudstream {
@@ -22,5 +22,5 @@ cloudstream {
     requiresResources = false
     language = "it"
 
-    iconUrl = "https://altadefinizione.autos/templates/Dark/img/favicon.ico"
+    iconUrl = "https://adi.altadefinizionex.bid/favicon.ico"
 }

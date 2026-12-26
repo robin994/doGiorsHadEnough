@@ -61,7 +61,7 @@ class AnimeUnityPlugin : Plugin() {
         const val PREF_CACHE_MAX_ENTRIES = "cacheMaxEntries"
         const val PREF_CACHE_MAX_SIZE_MB = "cacheMaxSizeMb"
 
-        const val DEFAULT_SITE_URL = "https://animeunity.cx/"
+        const val DEFAULT_SITE_URL = "https://animeunity.cv/"
         const val DEFAULT_SECTION_COUNT = 30
         const val MAX_SECTION_COUNT = 100
         const val DEFAULT_ADVANCED_SEARCH_COUNT = MAX_SECTION_COUNT
@@ -183,7 +183,7 @@ class AnimeUnityPlugin : Plugin() {
             }
 
             val host = normalizedHost.lowercase(Locale.ROOT).let {
-                if (it == "www.animeunity.cx") "animeunity.cx" else it
+                if (it == "www.animeunity.cv") "animeunity.cv" else it
             }
             return "https://$host/"
         }
@@ -202,6 +202,7 @@ class AnimeUnityPlugin : Plugin() {
                     "https://www.animeunity.so/", "https://animeunity.so/",
                     "https://www.animeunity.to/", "https://animeunity.to/",
                     "https://www.animeunity.co/", "https://animeunity.co/",
+                    "https://www.animeunity.cx/", "https://animeunity.cx/",
                 )) {
                 DEFAULT_SITE_URL
             } else configured

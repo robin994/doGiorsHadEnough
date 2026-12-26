@@ -1497,7 +1497,7 @@ class AnimeUnity(
         return true
     }
 
-    private fun usesModernSite() = mainUrl.toHttpUrl().host.removePrefix("www.") == "animeunity.cx"
+    private fun usesModernSite() = mainUrl.toHttpUrl().host.removePrefix("www.") in setOf("animeunity.cv", "animeunity.cx")
 
     private fun modernProps(document: org.jsoup.nodes.Document): JSONObject {
         val data = document.selectFirst("[data-page]")?.attr("data-page")

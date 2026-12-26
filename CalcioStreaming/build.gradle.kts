@@ -1,5 +1,5 @@
 // use an integer for version numbers
-version = 15
+version = 16
 
 
 cloudstream {
@@ -21,5 +21,5 @@ cloudstream {
         "Live",
     )
 
-    iconUrl = "https://corner.direttecommunity.online/assets/icons/apple-touch-icon.png"
+    iconUrl = "https://palo.direttecommunity.online/assets/icons/apple-touch-icon.png"
 }
